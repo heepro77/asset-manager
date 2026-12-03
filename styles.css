@@ -439,3 +439,180 @@ html, body {
 }
 
 .toast.show { opacity: 1; }
+
+/* ---------- 잠금 화면 ---------- */
+body.locked { padding-bottom: 0; }
+body.locked .app-shell { display: none; }
+body.locked .modal-backdrop, body.locked .toast { display: none; }
+
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  overflow-y: auto;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  background:
+    radial-gradient(120% 70% at 50% 0%, #16223b 0%, rgba(11, 17, 32, 0) 64%),
+    var(--bg);
+}
+
+body.locked .lock-screen { display: flex; }
+
+.lock-wrap {
+  margin: auto;
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.lock-wrap.shake { animation: lockShake 0.4s ease; }
+
+@keyframes lockShake {
+  0%, 100% { transform: translateX(0); }
+  18% { transform: translateX(-9px); }
+  36% { transform: translateX(8px); }
+  54% { transform: translateX(-6px); }
+  72% { transform: translateX(4px); }
+  88% { transform: translateX(-2px); }
+}
+
+.lock-logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45);
+}
+
+.lock-title {
+  font-size: 27px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-top: 14px;
+}
+
+.lock-sub {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.lock-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 16px;
+  margin: 26px 0 0;
+}
+
+.lock-dots i {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid #3b4c6e;
+  background: transparent;
+  transition: background 0.12s, border-color 0.12s, transform 0.12s;
+}
+
+.lock-dots i.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.08);
+}
+
+.lock-msg {
+  min-height: 22px;
+  margin-top: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+}
+
+.lock-msg.bad { color: var(--red); }
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 11px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 12px;
+}
+
+.key {
+  height: 64px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 25px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.key:active {
+  background: var(--surface-2);
+  border-color: rgba(234, 179, 8, 0.6);
+}
+
+.key.key-del {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.key.key-ok {
+  font-size: 19px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b1120;
+}
+
+.key.key-ok:active { background: #facc15; }
+
+.lock-hint {
+  margin: 18px 0 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+}
+
+.lock-hint b { color: var(--accent); }
+.lock-hint.hidden { display: none; }
+
+/* ---------- 설정: 비밀번호 ---------- */
+.settings-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-sec-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.pw-msg {
+  min-height: 20px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.pw-msg.bad { color: var(--red); }

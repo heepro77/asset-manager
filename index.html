@@ -6,15 +6,15 @@
   <meta name="theme-color" content="#0b1120" />
   <title>자산관리</title>
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png?v=2" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png?v=2" />
-  <link rel="stylesheet" href="./styles.css?v=2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png?v=3" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
-<body>
+<body class="locked">
   <div class="app-shell">
     <header class="topbar">
       <div class="topbar-brand">
-        <img class="topbar-logo" src="./icons/icon-192.png?v=2" alt="" width="28" height="28" />
+        <img class="topbar-logo" src="./icons/icon-192.png?v=3" alt="" width="28" height="28" />
         <div class="topbar-title" id="topTitle">자산관리</div>
       </div>
       <div class="topbar-actions">
@@ -33,12 +33,37 @@
     </nav>
   </div>
 
+  <section class="lock-screen" id="lockScreen" aria-label="잠금 화면">
+    <div class="lock-wrap" id="lockCard">
+      <img class="lock-logo" src="./icons/icon-192.png?v=3" alt="자산관리" width="64" height="64" />
+      <div class="lock-title">자산관리</div>
+      <div class="lock-sub">비밀번호를 입력해 주세요</div>
+      <div class="lock-dots" id="lockDots" aria-hidden="true"></div>
+      <div class="lock-msg" id="lockMsg" role="status"></div>
+      <div class="keypad" id="keypad" aria-label="숫자 키패드">
+        <button class="key" data-key="1" type="button">1</button>
+        <button class="key" data-key="2" type="button">2</button>
+        <button class="key" data-key="3" type="button">3</button>
+        <button class="key" data-key="4" type="button">4</button>
+        <button class="key" data-key="5" type="button">5</button>
+        <button class="key" data-key="6" type="button">6</button>
+        <button class="key" data-key="7" type="button">7</button>
+        <button class="key" data-key="8" type="button">8</button>
+        <button class="key" data-key="9" type="button">9</button>
+        <button class="key key-del" data-key="del" type="button">지우기</button>
+        <button class="key" data-key="0" type="button">0</button>
+        <button class="key key-ok" data-key="ok" type="button">확인</button>
+      </div>
+      <p class="lock-hint" id="lockHint">처음에는 <b>1234</b>로 열 수 있어요.<br />설정에서 비밀번호를 바꿀 수 있습니다.</p>
+    </div>
+  </section>
+
   <div class="modal-backdrop hidden" id="modalBackdrop">
     <div class="modal" id="modalBody"></div>
   </div>
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="./app.js?v=2"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

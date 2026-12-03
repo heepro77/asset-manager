@@ -1,10 +1,11 @@
 // sw.js — 오프라인 지원 서비스 워커 (네트워크 우선)
-const CACHE = 'am-v2';
+const CACHE = 'am-v3';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './lock.js',
   './store.js',
   './sync.js',
   './seed.js',

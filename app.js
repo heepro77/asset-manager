@@ -1,6 +1,7 @@
 // app.js — 자산관리 앱 메인
 import { store } from './store.js';
 import { syncAll, pushOne } from './sync.js';
+import { initLock, lockNow, changePassword } from './lock.js';
 
 let currentTab = 'home';
 let assetFilter = 'all';
@@ -635,6 +636,26 @@ function showSettingsModal() {
     <button class="btn btn-primary" id="sSync" type="button">Supabase 지금 동기화</button>
     <button class="btn" id="sExport" type="button">JSON 백업 파일 내려받기</button>
     <button class="btn btn-danger" id="sReset" type="button">초기 데이터로 되돌리기</button>
+
+    <div class="settings-sec">
+      <div class="settings-sec-title">비밀번호</div>
+      <div class="item-meta">앱을 열 때 쓰는 숫자 비밀번호입니다. 처음에는 <b>1234</b>입니다.</div>
+      <div class="field">
+        <label>현재 비밀번호</label>
+        <input id="pOld" type="password" inputmode="numeric" maxlength="12" autocomplete="current-password" placeholder="현재 비밀번호" />
+      </div>
+      <div class="field">
+        <label>새 비밀번호 (숫자 4~12자리)</label>
+        <input id="pNew" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" placeholder="새 비밀번호" />
+      </div>
+      <div class="field">
+        <label>새 비밀번호 확인</label>
+        <input id="pNew2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" placeholder="새 비밀번호 한 번 더" />
+      </div>
+      <div class="pw-msg" id="pwMsg" role="status"></div>
+      <button class="btn btn-primary" id="pSave" type="button">비밀번호 변경</button>
+    </div>
+    <button class="btn" id="sLock" type="button">지금 잠금</button>
   `);
   document.getElementById('mClose').onclick = closeModal;
   document.getElementById('sSync').onclick = async () => {
@@ -655,6 +676,39 @@ function showSettingsModal() {
     closeModal();
     toast('초기 데이터로 복원했어요');
     await syncAll();
+  };
+
+  ['pOld', 'pNew', 'pNew2'].forEach((id) => {
+    const el = document.getElementById(id);
+    el.addEventListener('input', () => {
+      const onlyDigits = el.value.replace(/[^0-9]/g, '').slice(0, 12);
+      if (el.value !== onlyDigits) el.value = onlyDigits;
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('pSave').click();
+    });
+  });
+
+  document.getElementById('pSave').onclick = () => {
+    const msg = document.getElementById('pwMsg');
+    const r = changePassword(
+      document.getElementById('pOld').value,
+      document.getElementById('pNew').value,
+      document.getElementById('pNew2').value
+    );
+    msg.textContent = r.msg;
+    msg.classList.toggle('bad', !r.ok);
+    if (r.ok) {
+      ['pOld', 'pNew', 'pNew2'].forEach((id) => {
+        document.getElementById(id).value = '';
+      });
+      toast('비밀번호를 바꿨어요');
+    }
+  };
+
+  document.getElementById('sLock').onclick = () => {
+    closeModal();
+    lockNow();
   };
 }
 
@@ -756,11 +810,20 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 
 document.getElementById('btnSettings').addEventListener('click', showSettingsModal);
 
-store.subscribe(render);
-render();
+/* ---------- 잠금 해제 후 본 화면 시작 ---------- */
+let appStarted = false;
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  store.subscribe(render);
+  render();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  syncAll().then((r) => updateSyncBadge(r.ok));
 }
 
-syncAll().then((r) => updateSyncBadge(r.ok));
+initLock(startApp);
