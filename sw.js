@@ -1,5 +1,5 @@
 // sw.js — 오프라인 지원 서비스 워커 (네트워크 우선)
-const CACHE = 'am-v1';
+const CACHE = 'am-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,9 @@ const ASSETS = [
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon-180.png',
+  './icons/favicon-32.png',
 ];
 
 self.addEventListener('install', (e) => {

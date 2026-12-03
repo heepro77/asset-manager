@@ -49,6 +49,21 @@ html, body {
   border-bottom: 1px solid var(--border);
 }
 
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.topbar-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  flex-shrink: 0;
+}
+
 .topbar-title {
   font-size: 20px;
   font-weight: 800;
