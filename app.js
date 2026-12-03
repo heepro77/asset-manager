@@ -1,0 +1,766 @@
+// app.js — 자산관리 앱 메인
+import { store } from './store.js';
+import { syncAll, pushOne } from './sync.js';
+
+let currentTab = 'home';
+let assetFilter = 'all';
+let expenseFilter = 'all';
+
+const $main = document.getElementById('mainView');
+const $topTitle = document.getElementById('topTitle');
+const $syncBadge = document.getElementById('syncBadge');
+const $modalBackdrop = document.getElementById('modalBackdrop');
+const $modalBody = document.getElementById('modalBody');
+const $toast = document.getElementById('toast');
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtWon(n) {
+  const num = Number(n || 0);
+  if (!num) return '0원';
+  return `${Math.round(num).toLocaleString('ko-KR')}원`;
+}
+
+function fmtShortWon(n) {
+  const num = Number(n || 0);
+  if (!num) return '0원';
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  if (abs >= 100000000) {
+    const eok = Math.floor(abs / 100000000);
+    const man = Math.round((abs % 100000000) / 10000);
+    return man ? `${sign}${eok}억 ${man.toLocaleString('ko-KR')}만` : `${sign}${eok}억`;
+  }
+  if (abs >= 10000) {
+    return `${sign}${Math.round(abs / 10000).toLocaleString('ko-KR')}만`;
+  }
+  return `${sign}${abs.toLocaleString('ko-KR')}원`;
+}
+
+function fmtMD(iso) {
+  if (!iso) return '-';
+  const parts = iso.split('-');
+  if (parts.length !== 3) return iso;
+  return `${Number(parts[1])}/${Number(parts[2])}`;
+}
+
+function dday(iso) {
+  if (!iso) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(`${iso}T00:00:00`);
+  return Math.round((target - today) / 86400000);
+}
+
+function ddayLabel(iso) {
+  const d = dday(iso);
+  if (d === null) return '';
+  if (d === 0) return '오늘';
+  if (d > 0) return `D-${d}`;
+  return `D+${Math.abs(d)}`;
+}
+
+function currentYM() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function addOneMonth(iso) {
+  if (!iso) return '';
+  const [y, m, day] = iso.split('-').map(Number);
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
+  const lastDay = new Date(nextY, nextM, 0).getDate();
+  const safeDay = Math.min(day, lastDay);
+  return `${nextY}-${String(nextM).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
+
+function toast(msg) {
+  $toast.textContent = msg;
+  $toast.classList.add('show');
+  setTimeout(() => $toast.classList.remove('show'), 2200);
+}
+
+function openModal(html) {
+  $modalBody.innerHTML = html;
+  $modalBackdrop.classList.remove('hidden');
+}
+
+function closeModal() {
+  $modalBackdrop.classList.add('hidden');
+  $modalBody.innerHTML = '';
+}
+
+$modalBackdrop.addEventListener('click', (e) => {
+  if (e.target === $modalBackdrop) closeModal();
+});
+
+const ASSET_CATS = {
+  realestate: '부동산',
+  cash: '예금/대여',
+  stock: '주식/투자',
+  vehicle: '차량',
+  debt: '대출/부채',
+};
+
+const EXP_CATS = {
+  insurance: '보험',
+  card_target: '카드실적',
+  tax: '세금',
+  fixed: '고정비',
+  other: '기타',
+};
+
+function buildAbcdText(collections) {
+  const loans = collections
+    .filter((c) => c.active !== false && c.kind === 'loan_interest')
+    .sort((a, b) => (a.code || '').localeCompare(b.code || ''));
+  return loans
+    .map((c) => {
+      const mat = c.maturityDate ? fmtMD(c.maturityDate) : '-';
+      const tag = c.interestOnly ? '만기(이자만)' : '만기';
+      const next = c.nextDate ? fmtMD(c.nextDate) : '-';
+      return `${c.code}. ${c.title} ${tag} ${mat}\n${next}`;
+    })
+    .join('\n');
+}
+
+/* ---------- 렌더링 ---------- */
+
+function renderHome(st) {
+  const activeAssets = st.assets.filter((a) => !a.deleted);
+  const totalGross = activeAssets
+    .filter((a) => a.category !== 'debt')
+    .reduce((s, a) => s + Number(a.amount || 0), 0);
+  const totalDebt = activeAssets
+    .filter((a) => a.category === 'debt')
+    .reduce((s, a) => s + Number(a.amount || 0), 0);
+  const netWorth = totalGross - totalDebt;
+
+  const activeCols = st.collections.filter((c) => c.active !== false);
+  const monthlyRent = activeCols
+    .filter((c) => c.kind === 'rent')
+    .reduce((s, c) => s + Number(c.monthlyAmount || 0), 0);
+  const totalPrincipal = activeCols
+    .filter((c) => c.kind === 'loan_interest')
+    .reduce((s, c) => s + Number(c.principal || 0), 0);
+
+  const monthlyExp = st.expenses
+    .filter((e) => !e.deleted && e.cycle === 'monthly')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  const upcoming = [];
+  for (const c of activeCols) {
+    if (c.nextDate) {
+      upcoming.push({
+        date: c.nextDate,
+        kind: '수금',
+        title: `${c.code ? c.code + '. ' : ''}${c.title}`,
+        sub: c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel,
+        badgeClass: 'badge-green',
+      });
+    }
+  }
+  for (const e of st.expenses.filter((x) => !x.deleted && x.dueDate)) {
+    if (e.paidMonth === currentYM()) continue;
+    upcoming.push({
+      date: e.dueDate,
+      kind: EXP_CATS[e.category] || '일정',
+      title: e.title,
+      sub: e.amount ? fmtWon(e.amount) : '확인 필요',
+      badgeClass: 'badge-gold',
+    });
+  }
+  upcoming.sort((a, b) => a.date.localeCompare(b.date));
+
+  return `
+    <section class="card card-hero">
+      <div class="label">순자산 (등록 기준)</div>
+      <div class="big-num">${fmtShortWon(netWorth)}</div>
+      <div class="item-meta" style="margin-top:4px;">총 자산 ${fmtShortWon(totalGross)} · 부채 ${fmtShortWon(totalDebt)}</div>
+      <div class="sub-row">
+        <div class="sub-col">
+          <div class="label">월세 수금</div>
+          <div class="sub-val pos">+${fmtShortWon(monthlyRent)}</div>
+        </div>
+        <div class="sub-col">
+          <div class="label">대여 원금</div>
+          <div class="sub-val gold">${fmtShortWon(totalPrincipal)}</div>
+        </div>
+        <div class="sub-col">
+          <div class="label">월 고정 지출</div>
+          <div class="sub-val neg">-${fmtShortWon(monthlyExp)}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="quick-grid">
+      <button class="btn" id="qAddCol" type="button">+ 수금</button>
+      <button class="btn" id="qAddAsset" type="button">+ 자산</button>
+      <button class="btn" id="qAddExp" type="button">+ 지출</button>
+    </section>
+
+    <div class="section-head">
+      <div class="section-title">다가오는 일정</div>
+    </div>
+    <div class="list">
+      ${
+        upcoming.length
+          ? upcoming
+              .slice(0, 6)
+              .map(
+                (u) => `
+            <div class="item-card">
+              <div class="item-top">
+                <div class="item-title">
+                  <span class="badge ${u.badgeClass}">${esc(u.kind)}</span>${esc(u.title)}
+                </div>
+                <div class="item-amount gold">${esc(ddayLabel(u.date))}</div>
+              </div>
+              <div class="item-meta">${esc(fmtMD(u.date))} (${esc(u.date)}) · ${esc(u.sub)}</div>
+            </div>
+          `
+              )
+              .join('')
+          : '<div class="card item-meta">예정된 일정이 없습니다.</div>'
+      }
+    </div>
+  `;
+}
+
+function renderCollections(st) {
+  const cols = st.collections
+    .filter((c) => c.active !== false)
+    .sort((a, b) => (a.nextDate || '9999').localeCompare(b.nextDate || '9999'));
+  const abcdText = buildAbcdText(cols);
+
+  return `
+    <div class="section-head">
+      <div class="section-title">대여 수금 양식 (A~D)</div>
+      <button class="btn btn-sm" id="btnCopyAbcd" type="button">양식 복사</button>
+    </div>
+    <div class="format-box">${esc(abcdText || '등록된 대여 수금이 없습니다.')}</div>
+
+    <div class="section-head">
+      <div class="section-title">수금 목록 (${cols.length}건)</div>
+      <button class="btn btn-primary btn-sm" id="btnAddCol" type="button">+ 수금 추가</button>
+    </div>
+    <div class="list">
+      ${cols
+        .map((c) => {
+          const isLoan = c.kind === 'loan_interest';
+          const badge = isLoan ? '대여이자' : '월세';
+          const valStr = c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel || '-';
+          return `
+            <div class="item-card">
+              <div class="item-top">
+                <div class="item-title">
+                  <span class="badge badge-gold">${esc(badge)}</span>${esc(c.code ? `${c.code}. ` : '')}${esc(c.title)}
+                </div>
+                <div class="item-amount pos">${esc(valStr)}</div>
+              </div>
+              <div class="item-meta">
+                다음 수취일: <strong>${esc(fmtMD(c.nextDate))}</strong> (${esc(ddayLabel(c.nextDate))})
+                ${c.maturityDate ? ` · 만기 ${esc(fmtMD(c.maturityDate))}${c.interestOnly ? '(이자만)' : ''}` : ''}
+                ${c.memo ? `<br/>${esc(c.memo)}` : ''}
+              </div>
+              <div class="item-actions">
+                <button class="btn btn-green btn-sm" data-col-done="${esc(c.id)}" type="button">수령 완료 (다음달 이월)</button>
+                <button class="btn btn-sm" data-col-edit="${esc(c.id)}" type="button">수정</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function renderAssets(st) {
+  const all = st.assets.filter((a) => !a.deleted);
+  const filtered = assetFilter === 'all' ? all : all.filter((a) => a.category === assetFilter);
+  const gross = all.filter((a) => a.category !== 'debt').reduce((s, a) => s + Number(a.amount || 0), 0);
+  const debt = all.filter((a) => a.category === 'debt').reduce((s, a) => s + Number(a.amount || 0), 0);
+
+  return `
+    <section class="card">
+      <div class="sub-row" style="margin-top:0; padding-top:0; border-top:0;">
+        <div class="sub-col">
+          <div class="label">총 자산</div>
+          <div class="sub-val pos">${fmtShortWon(gross)}</div>
+        </div>
+        <div class="sub-col">
+          <div class="label">부채</div>
+          <div class="sub-val neg">${fmtShortWon(debt)}</div>
+        </div>
+        <div class="sub-col">
+          <div class="label">순자산</div>
+          <div class="sub-val gold">${fmtShortWon(gross - debt)}</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="chips">
+      <button class="chip ${assetFilter === 'all' ? 'active' : ''}" data-af="all" type="button">전체</button>
+      ${Object.entries(ASSET_CATS)
+        .map(
+          ([k, label]) =>
+            `<button class="chip ${assetFilter === k ? 'active' : ''}" data-af="${k}" type="button">${label}</button>`
+        )
+        .join('')}
+    </div>
+
+    <div class="section-head">
+      <div class="section-title">보유 항목 (${filtered.length}건)</div>
+      <button class="btn btn-primary btn-sm" id="btnAddAsset" type="button">+ 자산/부채 추가</button>
+    </div>
+
+    <div class="list">
+      ${
+        filtered.length
+          ? filtered
+              .map(
+                (a) => `
+            <div class="item-card">
+              <div class="item-top">
+                <div class="item-title">
+                  <span class="badge ${a.category === 'debt' ? 'badge-red' : 'badge-gold'}">${esc(ASSET_CATS[a.category] || '기타')}</span>${esc(a.name)}
+                </div>
+                <div class="item-amount ${a.category === 'debt' ? 'neg' : ''}">${a.amount ? fmtShortWon(a.amount) : '미입력'}</div>
+              </div>
+              ${a.memo ? `<div class="item-meta">${esc(a.memo)}</div>` : ''}
+              <div class="item-actions">
+                <button class="btn btn-sm" data-asset-edit="${esc(a.id)}" type="button">수정</button>
+              </div>
+            </div>
+          `
+              )
+              .join('')
+          : '<div class="card item-meta">해당 항목이 없습니다.</div>'
+      }
+    </div>
+  `;
+}
+
+function renderExpenses(st) {
+  const ym = currentYM();
+  const all = st.expenses.filter((e) => !e.deleted);
+  const filtered = expenseFilter === 'all' ? all : all.filter((e) => e.category === expenseFilter);
+  const monthlySum = all
+    .filter((e) => e.cycle === 'monthly')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  return `
+    <section class="card">
+      <div class="label">월 고정 지출 합계 (등록 기준)</div>
+      <div class="big-num neg">${fmtWon(monthlySum)}</div>
+      <div class="item-meta" style="margin-top:4px;">이번 달 (${esc(ym)}) 기준 납부·실적 달성 여부를 체크할 수 있어요.</div>
+    </section>
+
+    <div class="chips">
+      <button class="chip ${expenseFilter === 'all' ? 'active' : ''}" data-ef="all" type="button">전체</button>
+      ${Object.entries(EXP_CATS)
+        .map(
+          ([k, label]) =>
+            `<button class="chip ${expenseFilter === k ? 'active' : ''}" data-ef="${k}" type="button">${label}</button>`
+        )
+        .join('')}
+    </div>
+
+    <div class="section-head">
+      <div class="section-title">지출·일정 (${filtered.length}건)</div>
+      <button class="btn btn-primary btn-sm" id="btnAddExp" type="button">+ 지출 추가</button>
+    </div>
+
+    <div class="list">
+      ${
+        filtered.length
+          ? filtered
+              .map((e) => {
+                const done = e.paidMonth === ym;
+                const dueStr = e.dueDay
+                  ? `매월 ${e.dueDay}일`
+                  : e.dueDate
+                  ? `${fmtMD(e.dueDate)} (${ddayLabel(e.dueDate)})`
+                  : '수시';
+                return `
+                  <div class="item-card">
+                    <div class="item-top">
+                      <div class="item-title">
+                        <span class="badge ${done ? 'badge-green' : 'badge-gold'}">${esc(EXP_CATS[e.category] || '기타')}</span>${esc(e.title)}
+                      </div>
+                      <div class="item-amount">${e.amount ? fmtWon(e.amount) : '-'}</div>
+                    </div>
+                    <div class="item-meta">
+                      일정: ${esc(dueStr)} · 상태: <strong class="${done ? 'pos' : 'gold'}">${done ? '이번 달 완료' : '미완료'}</strong>
+                      ${e.memo ? `<br/>${esc(e.memo)}` : ''}
+                    </div>
+                    <div class="item-actions">
+                      <button class="btn ${done ? '' : 'btn-green'} btn-sm" data-exp-toggle="${esc(e.id)}" type="button">${done ? '완료 취소' : '이번 달 완료'}</button>
+                      <button class="btn btn-sm" data-exp-edit="${esc(e.id)}" type="button">수정</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="card item-meta">해당 항목이 없습니다.</div>'
+      }
+    </div>
+  `;
+}
+
+function render() {
+  const st = store.get();
+  if (currentTab === 'home') {
+    $topTitle.textContent = '자산관리';
+    $main.innerHTML = renderHome(st);
+  } else if (currentTab === 'collections') {
+    $topTitle.textContent = '수금 · 이자';
+    $main.innerHTML = renderCollections(st);
+  } else if (currentTab === 'assets') {
+    $topTitle.textContent = '부동산 · 자산';
+    $main.innerHTML = renderAssets(st);
+  } else if (currentTab === 'expenses') {
+    $topTitle.textContent = '지출 · 세금 · 카드';
+    $main.innerHTML = renderExpenses(st);
+  }
+  bindViewEvents();
+}
+
+/* ---------- 모달 폼 ---------- */
+
+function showCollectionModal(existing) {
+  const c = existing || {
+    id: `col_${Date.now()}`,
+    code: '',
+    title: '',
+    kind: 'loan_interest',
+    principal: 0,
+    rateLabel: '',
+    monthlyAmount: 0,
+    nextDate: new Date().toISOString().slice(0, 10),
+    maturityDate: '',
+    interestOnly: false,
+    active: true,
+    memo: '',
+  };
+  openModal(`
+    <div class="modal-title">
+      <span>${existing ? '수금 수정' : '수금 추가'}</span>
+      <button class="btn btn-sm" id="mClose" type="button">닫기</button>
+    </div>
+    <div class="field"><label>구분</label>
+      <select id="fKind">
+        <option value="loan_interest" ${c.kind === 'loan_interest' ? 'selected' : ''}>대여 수금/이자</option>
+        <option value="rent" ${c.kind === 'rent' ? 'selected' : ''}>월세</option>
+      </select>
+    </div>
+    <div class="field"><label>기호/약칭 (예: A, B, 월세1)</label><input id="fCode" value="${esc(c.code)}" /></div>
+    <div class="field"><label>항목명 (예: 3억 3.5부, 상도동 월세)</label><input id="fTitle" value="${esc(c.title)}" /></div>
+    <div class="field"><label>원금 (원, 월세면 0)</label><input id="fPrincipal" type="number" value="${esc(c.principal)}" /></div>
+    <div class="field"><label>월 수금액 (원)</label><input id="fMonthly" type="number" value="${esc(c.monthlyAmount)}" /></div>
+    <div class="field"><label>다음 수취일</label><input id="fNext" type="date" value="${esc(c.nextDate)}" /></div>
+    <div class="field"><label>만기일 (선택)</label><input id="fMat" type="date" value="${esc(c.maturityDate)}" /></div>
+    <div class="field"><label>메모</label><textarea id="fMemo">${esc(c.memo)}</textarea></div>
+    <div class="modal-actions">
+      ${existing ? '<button class="btn btn-danger" id="mDel" type="button">삭제</button>' : ''}
+      <button class="btn btn-primary" id="mSave" type="button">저장</button>
+    </div>
+  `);
+  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mSave').onclick = async () => {
+    const item = {
+      ...c,
+      kind: document.getElementById('fKind').value,
+      code: document.getElementById('fCode').value.trim(),
+      title: document.getElementById('fTitle').value.trim() || '새 수금',
+      principal: Number(document.getElementById('fPrincipal').value || 0),
+      monthlyAmount: Number(document.getElementById('fMonthly').value || 0),
+      nextDate: document.getElementById('fNext').value,
+      maturityDate: document.getElementById('fMat').value,
+      memo: document.getElementById('fMemo').value.trim(),
+    };
+    const saved = store.upsertCollection(item);
+    closeModal();
+    toast('저장했어요');
+    await pushOne('collection', saved);
+  };
+  if (existing) {
+    document.getElementById('mDel').onclick = async () => {
+      const saved = store.upsertCollection({ ...c, active: false });
+      closeModal();
+      toast('삭제했어요');
+      await pushOne('collection', saved);
+    };
+  }
+}
+
+function showAssetModal(existing) {
+  const a = existing || {
+    id: `ast_${Date.now()}`,
+    name: '',
+    category: 'realestate',
+    amount: 0,
+    deleted: false,
+    memo: '',
+  };
+  openModal(`
+    <div class="modal-title">
+      <span>${existing ? '자산 수정' : '자산/부채 추가'}</span>
+      <button class="btn btn-sm" id="mClose" type="button">닫기</button>
+    </div>
+    <div class="field"><label>분류</label>
+      <select id="fCat">
+        ${Object.entries(ASSET_CATS)
+          .map(([k, v]) => `<option value="${k}" ${a.category === k ? 'selected' : ''}>${v}</option>`)
+          .join('')}
+      </select>
+    </div>
+    <div class="field"><label>자산/부채 이름</label><input id="fName" value="${esc(a.name)}" /></div>
+    <div class="field"><label>금액 (원 단위)</label><input id="fAmount" type="number" value="${esc(a.amount)}" /></div>
+    <div class="field"><label>메모</label><textarea id="fMemo">${esc(a.memo)}</textarea></div>
+    <div class="modal-actions">
+      ${existing ? '<button class="btn btn-danger" id="mDel" type="button">삭제</button>' : ''}
+      <button class="btn btn-primary" id="mSave" type="button">저장</button>
+    </div>
+  `);
+  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mSave').onclick = async () => {
+    const item = {
+      ...a,
+      category: document.getElementById('fCat').value,
+      name: document.getElementById('fName').value.trim() || '새 자산',
+      amount: Number(document.getElementById('fAmount').value || 0),
+      memo: document.getElementById('fMemo').value.trim(),
+    };
+    const saved = store.upsertAsset(item);
+    closeModal();
+    toast('저장했어요');
+    await pushOne('asset', saved);
+  };
+  if (existing) {
+    document.getElementById('mDel').onclick = async () => {
+      const saved = store.upsertAsset({ ...a, deleted: true });
+      closeModal();
+      toast('삭제했어요');
+      await pushOne('asset', saved);
+    };
+  }
+}
+
+function showExpenseModal(existing) {
+  const e = existing || {
+    id: `exp_${Date.now()}`,
+    title: '',
+    category: 'insurance',
+    cycle: 'monthly',
+    amount: 0,
+    dueDay: null,
+    dueDate: '',
+    paidMonth: '',
+    deleted: false,
+    memo: '',
+  };
+  openModal(`
+    <div class="modal-title">
+      <span>${existing ? '지출 수정' : '지출/일정 추가'}</span>
+      <button class="btn btn-sm" id="mClose" type="button">닫기</button>
+    </div>
+    <div class="field"><label>분류</label>
+      <select id="fCat">
+        ${Object.entries(EXP_CATS)
+          .map(([k, v]) => `<option value="${k}" ${e.category === k ? 'selected' : ''}>${v}</option>`)
+          .join('')}
+      </select>
+    </div>
+    <div class="field"><label>항목명</label><input id="fTitle" value="${esc(e.title)}" /></div>
+    <div class="field"><label>주기</label>
+      <select id="fCycle">
+        <option value="monthly" ${e.cycle === 'monthly' ? 'selected' : ''}>매월</option>
+        <option value="yearly" ${e.cycle === 'yearly' ? 'selected' : ''}>매년</option>
+        <option value="once" ${e.cycle === 'once' ? 'selected' : ''}>1회/만기</option>
+      </select>
+    </div>
+    <div class="field"><label>금액 (원)</label><input id="fAmount" type="number" value="${esc(e.amount)}" /></div>
+    <div class="field"><label>매월 납부일 (1~31, 선택)</label><input id="fDueDay" type="number" value="${esc(e.dueDay ?? '')}" /></div>
+    <div class="field"><label>특정 기한일 (선택)</label><input id="fDueDate" type="date" value="${esc(e.dueDate)}" /></div>
+    <div class="field"><label>메모</label><textarea id="fMemo">${esc(e.memo)}</textarea></div>
+    <div class="modal-actions">
+      ${existing ? '<button class="btn btn-danger" id="mDel" type="button">삭제</button>' : ''}
+      <button class="btn btn-primary" id="mSave" type="button">저장</button>
+    </div>
+  `);
+  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mSave').onclick = async () => {
+    const dueDayRaw = document.getElementById('fDueDay').value;
+    const item = {
+      ...e,
+      category: document.getElementById('fCat').value,
+      title: document.getElementById('fTitle').value.trim() || '새 지출',
+      cycle: document.getElementById('fCycle').value,
+      amount: Number(document.getElementById('fAmount').value || 0),
+      dueDay: dueDayRaw ? Number(dueDayRaw) : null,
+      dueDate: document.getElementById('fDueDate').value,
+      memo: document.getElementById('fMemo').value.trim(),
+    };
+    const saved = store.upsertExpense(item);
+    closeModal();
+    toast('저장했어요');
+    await pushOne('expense', saved);
+  };
+  if (existing) {
+    document.getElementById('mDel').onclick = async () => {
+      const saved = store.upsertExpense({ ...e, deleted: true });
+      closeModal();
+      toast('삭제했어요');
+      await pushOne('expense', saved);
+    };
+  }
+}
+
+function showSettingsModal() {
+  const st = store.get();
+  openModal(`
+    <div class="modal-title">
+      <span>설정 · 동기화</span>
+      <button class="btn btn-sm" id="mClose" type="button">닫기</button>
+    </div>
+    <div class="item-meta">마지막 동기화: ${esc(st.lastSyncAt ? st.lastSyncAt.slice(0, 19).replace('T', ' ') : '아직 안 됨')}</div>
+    <button class="btn btn-primary" id="sSync" type="button">Supabase 지금 동기화</button>
+    <button class="btn" id="sExport" type="button">JSON 백업 파일 내려받기</button>
+    <button class="btn btn-danger" id="sReset" type="button">초기 데이터로 되돌리기</button>
+  `);
+  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('sSync').onclick = async () => {
+    const r = await syncAll();
+    updateSyncBadge(r.ok);
+    toast(r.ok ? '동기화 완료' : '동기화 실패');
+  };
+  document.getElementById('sExport').onclick = () => {
+    const blob = new Blob([JSON.stringify(store.get(), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `asset-manager-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    toast('백업 파일을 내려받았어요');
+  };
+  document.getElementById('sReset').onclick = async () => {
+    store.resetSeed();
+    closeModal();
+    toast('초기 데이터로 복원했어요');
+    await syncAll();
+  };
+}
+
+function bindViewEvents() {
+  const st = store.get();
+  document.getElementById('qAddCol')?.addEventListener('click', () => showCollectionModal(null));
+  document.getElementById('qAddAsset')?.addEventListener('click', () => showAssetModal(null));
+  document.getElementById('qAddExp')?.addEventListener('click', () => showExpenseModal(null));
+  document.getElementById('btnAddCol')?.addEventListener('click', () => showCollectionModal(null));
+  document.getElementById('btnAddAsset')?.addEventListener('click', () => showAssetModal(null));
+  document.getElementById('btnAddExp')?.addEventListener('click', () => showExpenseModal(null));
+
+  document.getElementById('btnCopyAbcd')?.addEventListener('click', async () => {
+    const txt = buildAbcdText(st.collections);
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast('양식을 복사했어요');
+    } catch {
+      toast('복사 권한이 없어 직접 선택해 주세요');
+    }
+  });
+
+  document.querySelectorAll('[data-col-done]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const item = st.collections.find((c) => c.id === btn.dataset.colDone);
+      if (!item) return;
+      const next = addOneMonth(item.nextDate);
+      const saved = store.upsertCollection({
+        ...item,
+        lastReceivedAt: new Date().toISOString().slice(0, 10),
+        nextDate: next,
+        memo: `${fmtMD(item.nextDate)}분 수령 완료 → 다음 예정 ${fmtMD(next)}`,
+      });
+      toast(`다음 예정일 ${fmtMD(next)}로 넘겼어요`);
+      await pushOne('collection', saved);
+    });
+  });
+
+  document.querySelectorAll('[data-col-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = st.collections.find((c) => c.id === btn.dataset.colEdit);
+      if (item) showCollectionModal(item);
+    });
+  });
+
+  document.querySelectorAll('[data-af]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      assetFilter = btn.dataset.af;
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-asset-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = st.assets.find((a) => a.id === btn.dataset.assetEdit);
+      if (item) showAssetModal(item);
+    });
+  });
+
+  document.querySelectorAll('[data-ef]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      expenseFilter = btn.dataset.ef;
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-exp-toggle]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const item = st.expenses.find((e) => e.id === btn.dataset.expToggle);
+      if (!item) return;
+      const ym = currentYM();
+      const nextPaid = item.paidMonth === ym ? '' : ym;
+      const saved = store.upsertExpense({ ...item, paidMonth: nextPaid });
+      toast(nextPaid ? '이번 달 완료로 표시했어요' : '완료 표시를 취소했어요');
+      await pushOne('expense', saved);
+    });
+  });
+
+  document.querySelectorAll('[data-exp-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = st.expenses.find((e) => e.id === btn.dataset.expEdit);
+      if (item) showExpenseModal(item);
+    });
+  });
+}
+
+function updateSyncBadge(ok) {
+  $syncBadge.textContent = ok ? '동기화됨' : '오프라인';
+  $syncBadge.className = `sync-badge ${ok ? 'ok' : 'err'}`;
+}
+
+document.querySelectorAll('.tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    currentTab = btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    render();
+  });
+});
+
+document.getElementById('btnSettings').addEventListener('click', showSettingsModal);
+
+store.subscribe(render);
+render();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+syncAll().then((r) => updateSyncBadge(r.ok));

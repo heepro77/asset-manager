@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>자산관리</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css?v=1" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-title" id="topTitle">자산관리</div>
+      <div class="topbar-actions">
+        <span class="sync-badge" id="syncBadge">동기화 중</span>
+        <button class="icon-btn" id="btnSettings" type="button">설정</button>
+      </div>
+    </header>
+
+    <main class="main" id="mainView"></main>
+
+    <nav class="tabbar" aria-label="하단 메뉴">
+      <button class="tab-btn active" data-tab="home" type="button">홈</button>
+      <button class="tab-btn" data-tab="collections" type="button">수금</button>
+      <button class="tab-btn" data-tab="assets" type="button">자산</button>
+      <button class="tab-btn" data-tab="expenses" type="button">지출</button>
+    </nav>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal" id="modalBody"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="./app.js?v=1"></script>
+</body>
+</html>
