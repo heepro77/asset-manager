@@ -1,7 +1,7 @@
 // app.js — 자산관리 앱 메인
 import { store } from './store.js';
 import { syncAll, pushOne } from './sync.js';
-import { initLock, lockNow, changePassword } from './lock.js';
+import { initLock, lockNow, changePassword, hasCustomPassword } from './lock.js';
 
 let currentTab = 'home';
 let assetFilter = 'all';
@@ -639,7 +639,7 @@ function showSettingsModal() {
 
     <div class="settings-sec">
       <div class="settings-sec-title">비밀번호</div>
-      <div class="item-meta">앱을 열 때 쓰는 숫자 비밀번호입니다. 처음에는 <b>1234</b>입니다.</div>
+      <div class="item-meta">${hasCustomPassword() ? '지금은 직접 정한 비밀번호를 쓰고 있습니다.' : '앱을 열 때 쓰는 숫자 비밀번호입니다. 처음에는 <b>1234</b>입니다.'}</div>
       <div class="field">
         <label>현재 비밀번호</label>
         <input id="pOld" type="password" inputmode="numeric" maxlength="12" autocomplete="current-password" placeholder="현재 비밀번호" />
