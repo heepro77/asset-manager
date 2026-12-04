@@ -412,6 +412,16 @@ html, body {
 
 .field textarea { min-height: 80px; resize: vertical; }
 
+.field .custom-input.hidden { display: none; }
+
+.field-msg {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--red);
+}
+
+.field-msg:empty { display: none; }
+
 .modal-actions {
   display: flex;
   gap: 8px;

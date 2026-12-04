@@ -7,6 +7,8 @@ let currentTab = 'home';
 let assetFilter = 'all';
 let expenseFilter = 'all';
 
+const CUSTOM_VALUE = '__custom__';
+
 const $main = document.getElementById('mainView');
 const $topTitle = document.getElementById('topTitle');
 const $syncBadge = document.getElementById('syncBadge');
@@ -88,14 +90,35 @@ function toast(msg) {
   setTimeout(() => $toast.classList.remove('show'), 2200);
 }
 
+/* ---------- 히스토리 (안드로이드 뒤로가기) ---------- */
+
+let pendingHistoryBacks = 0;
+
+function pushHistory(state) {
+  try {
+    history.pushState(state, '');
+  } catch {}
+}
+
+function isModalOpen() {
+  return !$modalBackdrop.classList.contains('hidden');
+}
+
 function openModal(html) {
   $modalBody.innerHTML = html;
   $modalBackdrop.classList.remove('hidden');
+  pushHistory({ amView: 'modal', tab: currentTab });
 }
 
-function closeModal() {
+// opts.fromHistory: 뒤로가기(popstate)로 닫히는 경우에는 히스토리를 되돌리지 않는다.
+function closeModal(opts = {}) {
+  const wasOpen = isModalOpen();
   $modalBackdrop.classList.add('hidden');
   $modalBody.innerHTML = '';
+  if (wasOpen && !opts.fromHistory && history.state && history.state.amView === 'modal') {
+    pendingHistoryBacks++;
+    history.back();
+  }
 }
 
 $modalBackdrop.addEventListener('click', (e) => {
@@ -118,9 +141,92 @@ const EXP_CATS = {
   other: '기타',
 };
 
+// 수금 구분: 기본 선택지 + 직접 입력
+const COLLECTION_KINDS = { loan_interest: '대여이자', rent: '월세' };
+const KIND_OPTIONS = [
+  ['loan_interest', '대여 수금/이자'],
+  ['rent', '월세'],
+];
+
+function kindLabel(kind) {
+  return COLLECTION_KINDS[kind] || String(kind || COLLECTION_KINDS.loan_interest);
+}
+
+// 기본 구분은 기존과 똑같이 계산하고, 직접 입력한 구분은 월 수금액이 있으면 수입(월세류),
+// 없으면 원금(대여류)으로 본다.
+function isLoanKind(kind, monthlyAmount) {
+  if (kind === 'loan_interest') return true;
+  if (kind === 'rent') return false;
+  return !(Number(monthlyAmount || 0) > 0);
+}
+
+function assetCatLabel(cat) {
+  return ASSET_CATS[cat] || String(cat || '기타');
+}
+
+function expCatLabel(cat) {
+  return EXP_CATS[cat] || String(cat || '기타');
+}
+
+// 목록에 실제로 쓰인 직접 입력 값을 기본 선택지 뒤에 중복 없이 붙인다.
+function extraValues(list, presetMap, key) {
+  const out = [];
+  for (const item of list) {
+    if (item.deleted || item.active === false) continue;
+    const v = item[key];
+    if (!v || presetMap[v] || out.includes(v)) continue;
+    out.push(v);
+  }
+  return out;
+}
+
+// 분류 선택 + "직접 입력..." 입력칸 마크업
+function customSelectMarkup(id, options, current, placeholder) {
+  const isCustom = Boolean(current) && !options.some(([k]) => k === current);
+  return `
+      <select id="${id}">
+        ${options
+          .map(([k, v]) => `<option value="${esc(k)}" ${current === k ? 'selected' : ''}>${esc(v)}</option>`)
+          .join('')}
+        <option value="${CUSTOM_VALUE}" ${isCustom ? 'selected' : ''}>직접 입력...</option>
+      </select>
+      <input id="${id}Custom" class="custom-input ${isCustom ? '' : 'hidden'}" maxlength="20"
+        value="${isCustom ? esc(current) : ''}" placeholder="${esc(placeholder)}" />
+      <div class="field-msg" id="${id}Msg" role="status"></div>`;
+}
+
+// 선택/입력값을 읽고, 직접 입력이 비어 있으면 안내 후 null을 돌려준다.
+function bindCustomSelect(id) {
+  const sel = document.getElementById(id);
+  const input = document.getElementById(`${id}Custom`);
+  const msg = document.getElementById(`${id}Msg`);
+  sel.addEventListener('change', () => {
+    const custom = sel.value === CUSTOM_VALUE;
+    input.classList.toggle('hidden', !custom);
+    msg.textContent = '';
+    if (custom) input.focus();
+  });
+  input.addEventListener('input', () => {
+    msg.textContent = '';
+  });
+  return {
+    value() {
+      if (sel.value !== CUSTOM_VALUE) return sel.value;
+      const v = input.value.trim();
+      if (!v) {
+        input.classList.remove('hidden');
+        msg.textContent = '직접 입력할 이름을 적어 주세요.';
+        input.focus();
+        return null;
+      }
+      return v;
+    },
+  };
+}
+
 function buildAbcdText(collections) {
   const loans = collections
-    .filter((c) => c.active !== false && c.kind === 'loan_interest')
+    .filter((c) => c.active !== false && isLoanKind(c.kind, c.monthlyAmount))
     .sort((a, b) => (a.code || '').localeCompare(b.code || ''));
   return loans
     .map((c) => {
@@ -146,10 +252,10 @@ function renderHome(st) {
 
   const activeCols = st.collections.filter((c) => c.active !== false);
   const monthlyRent = activeCols
-    .filter((c) => c.kind === 'rent')
+    .filter((c) => !isLoanKind(c.kind, c.monthlyAmount))
     .reduce((s, c) => s + Number(c.monthlyAmount || 0), 0);
   const totalPrincipal = activeCols
-    .filter((c) => c.kind === 'loan_interest')
+    .filter((c) => isLoanKind(c.kind, c.monthlyAmount))
     .reduce((s, c) => s + Number(c.principal || 0), 0);
 
   const monthlyExp = st.expenses
@@ -172,7 +278,7 @@ function renderHome(st) {
     if (e.paidMonth === currentYM()) continue;
     upcoming.push({
       date: e.dueDate,
-      kind: EXP_CATS[e.category] || '일정',
+      kind: expCatLabel(e.category),
       title: e.title,
       sub: e.amount ? fmtWon(e.amount) : '확인 필요',
       badgeClass: 'badge-gold',
@@ -255,8 +361,7 @@ function renderCollections(st) {
     <div class="list">
       ${cols
         .map((c) => {
-          const isLoan = c.kind === 'loan_interest';
-          const badge = isLoan ? '대여이자' : '월세';
+          const badge = kindLabel(c.kind);
           const valStr = c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel || '-';
           return `
             <div class="item-card">
@@ -285,6 +390,10 @@ function renderCollections(st) {
 
 function renderAssets(st) {
   const all = st.assets.filter((a) => !a.deleted);
+  const extraCats = extraValues(all, ASSET_CATS, 'category');
+  if (assetFilter !== 'all' && !ASSET_CATS[assetFilter] && !extraCats.includes(assetFilter)) {
+    assetFilter = 'all';
+  }
   const filtered = assetFilter === 'all' ? all : all.filter((a) => a.category === assetFilter);
   const gross = all.filter((a) => a.category !== 'debt').reduce((s, a) => s + Number(a.amount || 0), 0);
   const debt = all.filter((a) => a.category === 'debt').reduce((s, a) => s + Number(a.amount || 0), 0);
@@ -312,7 +421,13 @@ function renderAssets(st) {
       ${Object.entries(ASSET_CATS)
         .map(
           ([k, label]) =>
-            `<button class="chip ${assetFilter === k ? 'active' : ''}" data-af="${k}" type="button">${label}</button>`
+            `<button class="chip ${assetFilter === k ? 'active' : ''}" data-af="${k}" type="button">${esc(label)}</button>`
+        )
+        .join('')}
+      ${extraCats
+        .map(
+          (k) =>
+            `<button class="chip ${assetFilter === k ? 'active' : ''}" data-af="${esc(k)}" type="button">${esc(k)}</button>`
         )
         .join('')}
     </div>
@@ -331,7 +446,7 @@ function renderAssets(st) {
             <div class="item-card">
               <div class="item-top">
                 <div class="item-title">
-                  <span class="badge ${a.category === 'debt' ? 'badge-red' : 'badge-gold'}">${esc(ASSET_CATS[a.category] || '기타')}</span>${esc(a.name)}
+                  <span class="badge ${a.category === 'debt' ? 'badge-red' : 'badge-gold'}">${esc(assetCatLabel(a.category))}</span>${esc(a.name)}
                 </div>
                 <div class="item-amount ${a.category === 'debt' ? 'neg' : ''}">${a.amount ? fmtShortWon(a.amount) : '미입력'}</div>
               </div>
@@ -352,6 +467,10 @@ function renderAssets(st) {
 function renderExpenses(st) {
   const ym = currentYM();
   const all = st.expenses.filter((e) => !e.deleted);
+  const extraCats = extraValues(all, EXP_CATS, 'category');
+  if (expenseFilter !== 'all' && !EXP_CATS[expenseFilter] && !extraCats.includes(expenseFilter)) {
+    expenseFilter = 'all';
+  }
   const filtered = expenseFilter === 'all' ? all : all.filter((e) => e.category === expenseFilter);
   const monthlySum = all
     .filter((e) => e.cycle === 'monthly')
@@ -369,7 +488,13 @@ function renderExpenses(st) {
       ${Object.entries(EXP_CATS)
         .map(
           ([k, label]) =>
-            `<button class="chip ${expenseFilter === k ? 'active' : ''}" data-ef="${k}" type="button">${label}</button>`
+            `<button class="chip ${expenseFilter === k ? 'active' : ''}" data-ef="${k}" type="button">${esc(label)}</button>`
+        )
+        .join('')}
+      ${extraCats
+        .map(
+          (k) =>
+            `<button class="chip ${expenseFilter === k ? 'active' : ''}" data-ef="${esc(k)}" type="button">${esc(k)}</button>`
         )
         .join('')}
     </div>
@@ -394,7 +519,7 @@ function renderExpenses(st) {
                   <div class="item-card">
                     <div class="item-top">
                       <div class="item-title">
-                        <span class="badge ${done ? 'badge-green' : 'badge-gold'}">${esc(EXP_CATS[e.category] || '기타')}</span>${esc(e.title)}
+                        <span class="badge ${done ? 'badge-green' : 'badge-gold'}">${esc(expCatLabel(e.category))}</span>${esc(e.title)}
                       </div>
                       <div class="item-amount">${e.amount ? fmtWon(e.amount) : '-'}</div>
                     </div>
@@ -456,11 +581,12 @@ function showCollectionModal(existing) {
       <span>${existing ? '수금 수정' : '수금 추가'}</span>
       <button class="btn btn-sm" id="mClose" type="button">닫기</button>
     </div>
-    <div class="field"><label>구분</label>
-      <select id="fKind">
-        <option value="loan_interest" ${c.kind === 'loan_interest' ? 'selected' : ''}>대여 수금/이자</option>
-        <option value="rent" ${c.kind === 'rent' ? 'selected' : ''}>월세</option>
-      </select>
+    <div class="field"><label>구분</label>${customSelectMarkup(
+      'fKind',
+      KIND_OPTIONS,
+      c.kind,
+      '예: 전세, 상가 월세'
+    )}
     </div>
     <div class="field"><label>기호/약칭 (예: A, B, 월세1)</label><input id="fCode" value="${esc(c.code)}" /></div>
     <div class="field"><label>항목명 (예: 3억 3.5부, 상도동 월세)</label><input id="fTitle" value="${esc(c.title)}" /></div>
@@ -474,11 +600,14 @@ function showCollectionModal(existing) {
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
   `);
-  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mClose').onclick = () => closeModal();
+  const kindPicker = bindCustomSelect('fKind');
   document.getElementById('mSave').onclick = async () => {
+    const kind = kindPicker.value();
+    if (kind === null) return;
     const item = {
       ...c,
-      kind: document.getElementById('fKind').value,
+      kind,
       code: document.getElementById('fCode').value.trim(),
       title: document.getElementById('fTitle').value.trim() || '새 수금',
       principal: Number(document.getElementById('fPrincipal').value || 0),
@@ -516,12 +645,12 @@ function showAssetModal(existing) {
       <span>${existing ? '자산 수정' : '자산/부채 추가'}</span>
       <button class="btn btn-sm" id="mClose" type="button">닫기</button>
     </div>
-    <div class="field"><label>분류</label>
-      <select id="fCat">
-        ${Object.entries(ASSET_CATS)
-          .map(([k, v]) => `<option value="${k}" ${a.category === k ? 'selected' : ''}>${v}</option>`)
-          .join('')}
-      </select>
+    <div class="field"><label>분류</label>${customSelectMarkup(
+      'fCat',
+      Object.entries(ASSET_CATS),
+      a.category,
+      '예: 임대보증금, 골프회원권'
+    )}
     </div>
     <div class="field"><label>자산/부채 이름</label><input id="fName" value="${esc(a.name)}" /></div>
     <div class="field"><label>금액 (원 단위)</label><input id="fAmount" type="number" value="${esc(a.amount)}" /></div>
@@ -531,11 +660,14 @@ function showAssetModal(existing) {
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
   `);
-  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mClose').onclick = () => closeModal();
+  const catPicker = bindCustomSelect('fCat');
   document.getElementById('mSave').onclick = async () => {
+    const category = catPicker.value();
+    if (category === null) return;
     const item = {
       ...a,
-      category: document.getElementById('fCat').value,
+      category,
       name: document.getElementById('fName').value.trim() || '새 자산',
       amount: Number(document.getElementById('fAmount').value || 0),
       memo: document.getElementById('fMemo').value.trim(),
@@ -573,12 +705,12 @@ function showExpenseModal(existing) {
       <span>${existing ? '지출 수정' : '지출/일정 추가'}</span>
       <button class="btn btn-sm" id="mClose" type="button">닫기</button>
     </div>
-    <div class="field"><label>분류</label>
-      <select id="fCat">
-        ${Object.entries(EXP_CATS)
-          .map(([k, v]) => `<option value="${k}" ${e.category === k ? 'selected' : ''}>${v}</option>`)
-          .join('')}
-      </select>
+    <div class="field"><label>분류</label>${customSelectMarkup(
+      'fCat',
+      Object.entries(EXP_CATS),
+      e.category,
+      '예: 통신비, 관리비'
+    )}
     </div>
     <div class="field"><label>항목명</label><input id="fTitle" value="${esc(e.title)}" /></div>
     <div class="field"><label>주기</label>
@@ -597,12 +729,15 @@ function showExpenseModal(existing) {
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
   `);
-  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mClose').onclick = () => closeModal();
+  const catPicker = bindCustomSelect('fCat');
   document.getElementById('mSave').onclick = async () => {
+    const category = catPicker.value();
+    if (category === null) return;
     const dueDayRaw = document.getElementById('fDueDay').value;
     const item = {
       ...e,
-      category: document.getElementById('fCat').value,
+      category,
       title: document.getElementById('fTitle').value.trim() || '새 지출',
       cycle: document.getElementById('fCycle').value,
       amount: Number(document.getElementById('fAmount').value || 0),
@@ -657,7 +792,7 @@ function showSettingsModal() {
     </div>
     <button class="btn" id="sLock" type="button">지금 잠금</button>
   `);
-  document.getElementById('mClose').onclick = closeModal;
+  document.getElementById('mClose').onclick = () => closeModal();
   document.getElementById('sSync').onclick = async () => {
     const r = await syncAll();
     updateSyncBadge(r.ok);
@@ -800,15 +935,37 @@ function updateSyncBadge(ok) {
   $syncBadge.className = `sync-badge ${ok ? 'ok' : 'err'}`;
 }
 
+function applyTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  render();
+}
+
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    currentTab = btn.dataset.tab;
-    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-    render();
+    if (btn.dataset.tab === currentTab) return;
+    applyTab(btn.dataset.tab);
+    pushHistory({ amView: 'tab', tab: currentTab });
   });
 });
 
 document.getElementById('btnSettings').addEventListener('click', showSettingsModal);
+
+/* ---------- 안드로이드 뒤로가기 ---------- */
+window.addEventListener('popstate', (ev) => {
+  if (pendingHistoryBacks > 0) {
+    pendingHistoryBacks--;
+    return;
+  }
+  if (!appStarted) return;
+  const state = ev.state;
+  // 1) 모달이 열려 있으면 모달만 닫기
+  if (isModalOpen()) closeModal({ fromHistory: true });
+  // 2) 하위 탭에 있으면 히스토리에 남은 직전 탭(없으면 홈)으로
+  if (state && state.amView === 'tab' && state.tab) {
+    if (state.tab !== currentTab) applyTab(state.tab);
+  }
+});
 
 /* ---------- 잠금 해제 후 본 화면 시작 ---------- */
 let appStarted = false;
@@ -818,6 +975,9 @@ function startApp() {
   appStarted = true;
   store.subscribe(render);
   render();
+  try {
+    history.replaceState({ amView: 'tab', tab: currentTab }, '');
+  } catch {}
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
