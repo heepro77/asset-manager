@@ -157,6 +157,9 @@ export function changePassword(current, next, confirm) {
     return { ok: false, msg: '지금 쓰는 비밀번호와 같습니다' };
   }
   savePass(next);
+  const hint = document.getElementById('lockHint');
+  if (hint) hint.classList.add('hidden');
+  renderDots();
   return { ok: true, msg: '비밀번호를 바꿨어요' };
 }
 
