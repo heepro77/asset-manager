@@ -98,11 +98,11 @@ export const SEED_COLLECTIONS = [
     nextDate: '2026-12-10',
     maturityDate: '',
     interestOnly: false,
-    active: true,
+    active: false,
     lastReceivedAt: '',
-    memo: '매월 10일 60만 원',
+    memo: '지출로 이동 (매월 10일 60만 원 납부)',
     createdAt: NOW,
-    updatedAt: NOW,
+    updatedAt: '2026-12-19T01:15:00.000Z',
   },
 ];
 
