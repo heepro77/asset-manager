@@ -1,5 +1,5 @@
 // sw.js — 오프라인 지원 서비스 워커 (네트워크 우선)
-const CACHE = 'am-v4';
+const CACHE = 'am-v5';
 const ASSETS = [
   './',
   './index.html',
