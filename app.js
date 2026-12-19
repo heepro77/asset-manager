@@ -274,21 +274,32 @@ function renderHome(st) {
   for (const c of activeCols) {
     if (c.nextDate) {
       upcoming.push({
+        type: 'col',
+        id: c.id,
         date: c.nextDate,
         kind: '수금',
         title: `${c.code ? c.code + '. ' : ''}${c.title}`,
         sub: c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel,
+        lastReceivedAt: c.lastReceivedAt || '',
         badgeClass: 'badge-green',
       });
     }
   }
-  for (const e of st.expenses.filter((x) => !x.deleted && x.dueDate)) {
-    if (e.paidMonth === currentYM()) continue;
+  const curYM = currentYM();
+  const [curY, curM] = curYM.split('-').map(Number);
+  for (const e of st.expenses.filter((x) => !x.deleted && (x.dueDate || x.dueDay))) {
+    if (e.paidMonth === curYM) continue;
+    const dStr = e.dueDate
+      ? e.dueDate
+      : `${curY}-${String(curM).padStart(2, '0')}-${String(e.dueDay).padStart(2, '0')}`;
     upcoming.push({
-      date: e.dueDate,
+      type: 'exp',
+      id: e.id,
+      date: dStr,
       kind: expCatLabel(e.category),
       title: e.title,
       sub: e.amount ? fmtWon(e.amount) : '확인 필요',
+      lastReceivedAt: '',
       badgeClass: 'badge-gold',
     });
   }
@@ -328,7 +339,7 @@ function renderHome(st) {
       ${
         upcoming.length
           ? upcoming
-              .slice(0, 6)
+              .slice(0, 8)
               .map(
                 (u) => `
             <div class="item-card">
@@ -338,7 +349,14 @@ function renderHome(st) {
                 </div>
                 <div class="item-amount gold">${esc(ddayLabel(u.date))}</div>
               </div>
-              <div class="item-meta">${esc(fmtMD(u.date))} (${esc(u.date)}) · ${esc(u.sub)}</div>
+              <div class="item-meta">${esc(fmtMD(u.date))} (${esc(u.date)}) · ${esc(u.sub)}${u.lastReceivedAt ? ` · 최근 입금 ${esc(fmtMD(u.lastReceivedAt))}` : ''}</div>
+              <div class="item-actions">
+                ${
+                  u.type === 'col'
+                    ? `<button class="btn btn-green btn-sm" data-col-done="${esc(u.id)}" type="button">수령 완료 (다음달 이월)</button>`
+                    : `<button class="btn btn-green btn-sm" data-exp-toggle="${esc(u.id)}" type="button">납부 완료</button>`
+                }
+              </div>
             </div>
           `
               )
@@ -925,9 +943,14 @@ function bindViewEvents() {
       const item = st.expenses.find((e) => e.id === btn.dataset.expToggle);
       if (!item) return;
       const ym = currentYM();
+      const today = todayLocal();
       const nextPaid = item.paidMonth === ym ? '' : ym;
-      const saved = store.upsertExpense({ ...item, paidMonth: nextPaid });
-      toast(nextPaid ? '이번 달 완료로 표시했어요' : '완료 표시를 취소했어요');
+      const saved = store.upsertExpense({
+        ...item,
+        paidMonth: nextPaid,
+        memo: nextPaid ? `${fmtMD(today)} 납부 완료` : item.memo,
+      });
+      toast(nextPaid ? `${fmtMD(today)} 납부 완료로 표시했어요` : '완료 표시를 취소했어요');
       await pushOne('expense', saved);
     });
   });
