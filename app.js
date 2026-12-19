@@ -53,6 +53,14 @@ function fmtMD(iso) {
   return `${Number(parts[1])}/${Number(parts[2])}`;
 }
 
+function todayLocal() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function dday(iso) {
   if (!iso) return null;
   const today = new Date();
@@ -373,6 +381,7 @@ function renderCollections(st) {
               </div>
               <div class="item-meta">
                 다음 수취일: <strong>${esc(fmtMD(c.nextDate))}</strong> (${esc(ddayLabel(c.nextDate))})
+                ${c.lastReceivedAt ? ` · 최근 입금 <strong>${esc(fmtMD(c.lastReceivedAt))}</strong>` : ''}
                 ${c.maturityDate ? ` · 만기 ${esc(fmtMD(c.maturityDate))}${c.interestOnly ? '(이자만)' : ''}` : ''}
                 ${c.memo ? `<br/>${esc(c.memo)}` : ''}
               </div>
@@ -870,14 +879,15 @@ function bindViewEvents() {
     btn.addEventListener('click', async () => {
       const item = st.collections.find((c) => c.id === btn.dataset.colDone);
       if (!item) return;
+      const today = todayLocal();
       const next = addOneMonth(item.nextDate);
       const saved = store.upsertCollection({
         ...item,
-        lastReceivedAt: new Date().toISOString().slice(0, 10),
+        lastReceivedAt: today,
         nextDate: next,
-        memo: `${fmtMD(item.nextDate)}분 수령 완료 → 다음 예정 ${fmtMD(next)}`,
+        memo: `${fmtMD(today)} 입금(${fmtMD(item.nextDate)}분) → 다음 ${fmtMD(next)}`,
       });
-      toast(`다음 예정일 ${fmtMD(next)}로 넘겼어요`);
+      toast(`${fmtMD(today)} 입금 처리 · 다음 예정 ${fmtMD(next)}`);
       await pushOne('collection', saved);
     });
   });
