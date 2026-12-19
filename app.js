@@ -289,6 +289,7 @@ function renderHome(st) {
   const [curY, curM] = curYM.split('-').map(Number);
   for (const e of st.expenses.filter((x) => !x.deleted && (x.dueDate || x.dueDay))) {
     if (e.paidMonth === curYM) continue;
+    if (e.category === 'insurance' || e.category === 'card_target') continue;
     const dStr = e.dueDate
       ? e.dueDate
       : `${curY}-${String(curM).padStart(2, '0')}-${String(e.dueDay).padStart(2, '0')}`;
