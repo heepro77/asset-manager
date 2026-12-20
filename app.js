@@ -630,7 +630,7 @@ function showCollectionModal(existing) {
     principal: 0,
     rateLabel: '',
     monthlyAmount: 0,
-    nextDate: new Date().toISOString().slice(0, 10),
+    nextDate: todayLocal(),
     maturityDate: '',
     interestOnly: false,
     active: true,
