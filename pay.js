@@ -1,0 +1,182 @@
+// pay.js — 부분 수금·부분 납부 계산 (화면과 분리된 순수 함수)
+// 누적 금액은 DB 스키마 변경 없이 item 객체(= am_* 테이블의 data jsonb) 안에 저장한다.
+//   수금: cycleDue(이번 회차 수금액), paidAmount(이번 회차 누적), partialLog(이번 회차 기록)
+//   지출: cycleDue(이번 회차 납부액), paidAmount, paidPeriod(누적 기준 월 YYYY-MM)
+
+export function won(n) {
+  const num = Number(n || 0);
+  if (!num) return '0원';
+  return `${Math.round(num).toLocaleString('ko-KR')}원`;
+}
+
+export function md(iso) {
+  if (!iso) return '-';
+  const parts = String(iso).split('-');
+  if (parts.length !== 3) return String(iso);
+  return `${Number(parts[1])}/${Number(parts[2])}`;
+}
+
+export function addOneMonth(iso) {
+  if (!iso) return '';
+  const [y, m, day] = String(iso).split('-').map(Number);
+  if (!y || !m) return '';
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
+  const lastDay = new Date(nextY, nextM, 0).getDate();
+  const safeDay = Math.min(day || 1, lastDay);
+  return `${nextY}-${String(nextM).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
+
+/* ---------- 수금 ---------- */
+
+export function colPaid(item) {
+  return Math.max(0, Math.round(Number((item && item.paidAmount) || 0)));
+}
+
+// 이번 회차 수금액 기본값: 저장한 회차 금액 → 월 수금액 → "3.5부" 같은 이율 × 원금
+export function suggestedColDue(c) {
+  if (!c) return 0;
+  const saved = Math.round(Number(c.cycleDue || 0));
+  if (saved > 0) return saved;
+  const monthly = Math.round(Number(c.monthlyAmount || 0));
+  if (monthly > 0) return monthly;
+  const m = String(c.rateLabel || '').match(/(\d+(?:\.\d+)?)\s*부/);
+  const principal = Number(c.principal || 0);
+  if (m && principal > 0) {
+    return Math.round((principal * Number(m[1])) / 100);
+  }
+  return 0;
+}
+
+export function planCollectionPayment(item, dueInput, amountInput, today) {
+  const due = Math.max(0, Math.round(Number(dueInput) || 0));
+  const amount = Math.max(0, Math.round(Number(amountInput) || 0));
+  const paid = colPaid(item);
+
+  if (due <= 0) return { ok: false, error: '이번 회차 수금액을 입력해 주세요.' };
+  if (paid > 0 && due < paid) {
+    return { ok: false, error: `이미 받은 금액(${won(paid)})보다 이번 회차 수금액이 작습니다.` };
+  }
+  const remaining = due - paid;
+  if (amount <= 0) return { ok: false, error: '처리 금액을 입력해 주세요.' };
+  if (amount > remaining) {
+    return { ok: false, error: `남은 금액(${won(remaining)})보다 많습니다.` };
+  }
+
+  const newPaid = paid + amount;
+  const full = newPaid >= due;
+  const prevLog = Array.isArray(item.partialLog) ? item.partialLog : [];
+
+  if (full) {
+    const next = addOneMonth(item.nextDate);
+    return {
+      ok: true,
+      full: true,
+      due,
+      amount,
+      newPaid: due,
+      remaining: 0,
+      nextDate: next,
+      update: {
+        ...item,
+        cycleDue: due,
+        paidAmount: 0,
+        partialLog: [],
+        lastReceivedAt: today,
+        nextDate: next,
+        memo: `${md(today)} 입금(${md(item.nextDate)}분) → 다음 ${md(next)}`,
+      },
+    };
+  }
+
+  const log = prevLog
+    .filter((x) => x && Number(x.amount) > 0)
+    .concat([{ date: today, amount }])
+    .slice(-20);
+  return {
+    ok: true,
+    full: false,
+    due,
+    amount,
+    newPaid,
+    remaining: due - newPaid,
+    update: {
+      ...item,
+      cycleDue: due,
+      paidAmount: newPaid,
+      partialLog: log,
+      lastReceivedAt: today,
+    },
+  };
+}
+
+/* ---------- 지출 ---------- */
+
+// 이번 달(ym)에 이미 낸 누적 금액. 완료된 달이거나 다른 달 기록이면 0.
+export function expPaidAt(e, ym) {
+  if (!e) return 0;
+  if (e.paidMonth === ym) return 0;
+  if (e.paidPeriod !== ym) return 0;
+  return Math.max(0, Math.round(Number(e.paidAmount || 0)));
+}
+
+export function suggestedExpDue(e) {
+  if (!e) return 0;
+  const saved = Math.round(Number(e.cycleDue || 0));
+  if (saved > 0) return saved;
+  return Math.max(0, Math.round(Number(e.amount || 0)));
+}
+
+export function planExpensePayment(item, dueInput, amountInput, ym, today) {
+  const due = Math.max(0, Math.round(Number(dueInput) || 0));
+  const amount = Math.max(0, Math.round(Number(amountInput) || 0));
+  const paid = expPaidAt(item, ym);
+
+  if (due <= 0) return { ok: false, error: '이번 회차 납부액을 입력해 주세요.' };
+  if (paid > 0 && due < paid) {
+    return { ok: false, error: `이미 낸 금액(${won(paid)})보다 이번 회차 납부액이 작습니다.` };
+  }
+  const remaining = due - paid;
+  if (amount <= 0) return { ok: false, error: '처리 금액을 입력해 주세요.' };
+  if (amount > remaining) {
+    return { ok: false, error: `남은 금액(${won(remaining)})보다 많습니다.` };
+  }
+
+  const newPaid = paid + amount;
+  const full = newPaid >= due;
+
+  if (full) {
+    return {
+      ok: true,
+      full: true,
+      due,
+      amount,
+      newPaid: due,
+      remaining: 0,
+      update: {
+        ...item,
+        cycleDue: due,
+        paidAmount: 0,
+        paidPeriod: ym,
+        paidMonth: ym,
+        memo: `${md(today)} 납부 완료`,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    full: false,
+    due,
+    amount,
+    newPaid,
+    remaining: due - newPaid,
+    update: {
+      ...item,
+      cycleDue: due,
+      paidAmount: newPaid,
+      paidPeriod: ym,
+      paidMonth: '',
+    },
+  };
+}

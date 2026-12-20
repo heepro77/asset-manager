@@ -2,6 +2,15 @@
 import { store } from './store.js';
 import { syncAll, pushOne } from './sync.js';
 import { initLock, lockNow, changePassword, hasCustomPassword } from './lock.js';
+import {
+  colPaid,
+  suggestedColDue,
+  expPaidAt,
+  suggestedExpDue,
+  planCollectionPayment,
+  planExpensePayment,
+  addOneMonth,
+} from './pay.js';
 
 let currentTab = 'home';
 let assetFilter = 'all';
@@ -82,16 +91,6 @@ function currentYM() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function addOneMonth(iso) {
-  if (!iso) return '';
-  const [y, m, day] = iso.split('-').map(Number);
-  const nextM = m === 12 ? 1 : m + 1;
-  const nextY = m === 12 ? y + 1 : y;
-  const lastDay = new Date(nextY, nextM, 0).getDate();
-  const safeDay = Math.min(day, lastDay);
-  return `${nextY}-${String(nextM).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
-}
-
 function toast(msg) {
   $toast.textContent = msg;
   $toast.classList.add('show');
@@ -112,10 +111,10 @@ function isModalOpen() {
   return !$modalBackdrop.classList.contains('hidden');
 }
 
-function openModal(html) {
+function openModal(html, opts = {}) {
   $modalBody.innerHTML = html;
   $modalBackdrop.classList.remove('hidden');
-  pushHistory({ amView: 'modal', tab: currentTab });
+  if (!opts.replace) pushHistory({ amView: 'modal', tab: currentTab });
 }
 
 // opts.fromHistory: 뒤로가기(popstate)로 닫히는 경우에는 히스토리를 되돌리지 않는다.
@@ -273,6 +272,8 @@ function renderHome(st) {
   const upcoming = [];
   for (const c of activeCols) {
     if (c.nextDate) {
+      const due = suggestedColDue(c);
+      const paid = colPaid(c);
       upcoming.push({
         type: 'col',
         id: c.id,
@@ -280,8 +281,12 @@ function renderHome(st) {
         kind: '수금',
         title: `${c.code ? c.code + '. ' : ''}${c.title}`,
         sub: c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel,
+        partial:
+          paid > 0
+            ? `일부 수금 ${fmtWon(paid)}${due ? ` / ${fmtWon(due)}` : ''}${due ? ` · 남은 ${fmtWon(Math.max(0, due - paid))}` : ''}`
+            : '',
         lastReceivedAt: c.lastReceivedAt || '',
-        badgeClass: 'badge-green',
+        badgeClass: paid > 0 ? 'badge-blue' : 'badge-green',
       });
     }
   }
@@ -293,6 +298,9 @@ function renderHome(st) {
     const dStr = e.dueDate
       ? e.dueDate
       : `${curY}-${String(curM).padStart(2, '0')}-${String(e.dueDay).padStart(2, '0')}`;
+    const due = suggestedExpDue(e);
+    const paid = expPaidAt(e, curYM);
+    const noAmount = !(Number(e.amount || 0) > 0) && !(due > 0);
     upcoming.push({
       type: 'exp',
       id: e.id,
@@ -300,8 +308,13 @@ function renderHome(st) {
       kind: expCatLabel(e.category),
       title: e.title,
       sub: e.amount ? fmtWon(e.amount) : '확인 필요',
+      partial:
+        paid > 0
+          ? `일부 납부 ${fmtWon(paid)}${due ? ` / ${fmtWon(due)}` : ''}${due ? ` · 남은 ${fmtWon(Math.max(0, due - paid))}` : ''}`
+          : '',
+      noAmount,
       lastReceivedAt: '',
-      badgeClass: 'badge-gold',
+      badgeClass: paid > 0 ? 'badge-blue' : 'badge-gold',
     });
   }
   upcoming.sort((a, b) => a.date.localeCompare(b.date));
@@ -343,7 +356,7 @@ function renderHome(st) {
               .slice(0, 8)
               .map(
                 (u) => `
-            <div class="item-card">
+            <div class="item-card tappable" data-open-${u.type === 'col' ? 'col' : 'exp'}="${esc(u.id)}" tabindex="0">
               <div class="item-top">
                 <div class="item-title">
                   <span class="badge ${u.badgeClass}">${esc(u.kind)}</span>${esc(u.title)}
@@ -351,13 +364,17 @@ function renderHome(st) {
                 <div class="item-amount gold">${esc(ddayLabel(u.date))}</div>
               </div>
               <div class="item-meta">${esc(fmtMD(u.date))} (${esc(u.date)}) · ${esc(u.sub)}${u.lastReceivedAt ? ` · 최근 입금 ${esc(fmtMD(u.lastReceivedAt))}` : ''}</div>
+              ${u.partial ? `<div class="item-meta partial-line">${esc(u.partial)}</div>` : ''}
               <div class="item-actions">
                 ${
                   u.type === 'col'
-                    ? `<button class="btn btn-green btn-sm" data-col-done="${esc(u.id)}" type="button">수령 완료 (다음달 이월)</button>`
-                    : `<button class="btn btn-green btn-sm" data-exp-toggle="${esc(u.id)}" type="button">납부 완료</button>`
+                    ? `<button class="btn btn-green btn-sm" data-col-pay="${esc(u.id)}" type="button">수금 처리</button>`
+                    : u.noAmount
+                    ? `<button class="btn btn-green btn-sm" data-exp-toggle="${esc(u.id)}" type="button">납부 완료</button>`
+                    : `<button class="btn btn-green btn-sm" data-exp-pay="${esc(u.id)}" type="button">납부 처리</button>`
                 }
               </div>
+              <div class="tap-hint">탭해서 수정</div>
             </div>
           `
               )
@@ -390,11 +407,13 @@ function renderCollections(st) {
         .map((c) => {
           const badge = kindLabel(c.kind);
           const valStr = c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel || '-';
+          const paid = colPaid(c);
+          const due = suggestedColDue(c);
           return `
-            <div class="item-card">
+            <div class="item-card tappable" data-open-col="${esc(c.id)}" tabindex="0">
               <div class="item-top">
                 <div class="item-title">
-                  <span class="badge badge-gold">${esc(badge)}</span>${esc(c.code ? `${c.code}. ` : '')}${esc(c.title)}
+                  <span class="badge badge-gold">${esc(badge)}</span>${paid > 0 ? '<span class="badge badge-blue">일부 수금</span>' : ''}${esc(c.code ? `${c.code}. ` : '')}${esc(c.title)}
                 </div>
                 <div class="item-amount pos">${esc(valStr)}</div>
               </div>
@@ -404,10 +423,12 @@ function renderCollections(st) {
                 ${c.maturityDate ? ` · 만기 ${esc(fmtMD(c.maturityDate))}${c.interestOnly ? '(이자만)' : ''}` : ''}
                 ${c.memo ? `<br/>${esc(c.memo)}` : ''}
               </div>
+              ${paid > 0 ? `<div class="item-meta partial-line">이번 회차 수금 ${fmtWon(paid)}${due ? ` / ${fmtWon(due)}` : ''}${due ? ` · 남은 ${fmtWon(Math.max(0, due - paid))}` : ''}</div>` : ''}
               <div class="item-actions">
-                <button class="btn btn-green btn-sm" data-col-done="${esc(c.id)}" type="button">수령 완료 (다음달 이월)</button>
+                <button class="btn btn-green btn-sm" data-col-pay="${esc(c.id)}" type="button">수금 처리</button>
                 <button class="btn btn-sm" data-col-edit="${esc(c.id)}" type="button">수정</button>
               </div>
+              <div class="tap-hint">탭해서 수정</div>
             </div>
           `;
         })
@@ -471,7 +492,7 @@ function renderAssets(st) {
           ? filtered
               .map(
                 (a) => `
-            <div class="item-card">
+            <div class="item-card tappable" data-open-asset="${esc(a.id)}" tabindex="0">
               <div class="item-top">
                 <div class="item-title">
                   <span class="badge ${a.category === 'debt' ? 'badge-red' : 'badge-gold'}">${esc(assetCatLabel(a.category))}</span>${esc(a.name)}
@@ -482,6 +503,7 @@ function renderAssets(st) {
               <div class="item-actions">
                 <button class="btn btn-sm" data-asset-edit="${esc(a.id)}" type="button">수정</button>
               </div>
+              <div class="tap-hint">탭해서 수정</div>
             </div>
           `
               )
@@ -538,27 +560,37 @@ function renderExpenses(st) {
           ? filtered
               .map((e) => {
                 const done = e.paidMonth === ym;
+                const paid = expPaidAt(e, ym);
+                const due = suggestedExpDue(e);
+                const rem = Math.max(0, due - paid);
+                const canPay = due > 0 || Number(e.amount || 0) > 0 || paid > 0;
                 const dueStr = e.dueDay
                   ? `매월 ${e.dueDay}일`
                   : e.dueDate
                   ? `${fmtMD(e.dueDate)} (${ddayLabel(e.dueDate)})`
                   : '수시';
                 return `
-                  <div class="item-card">
+                  <div class="item-card tappable" data-open-exp="${esc(e.id)}" tabindex="0">
                     <div class="item-top">
                       <div class="item-title">
-                        <span class="badge ${done ? 'badge-green' : 'badge-gold'}">${esc(expCatLabel(e.category))}</span>${esc(e.title)}
+                        <span class="badge ${done ? 'badge-green' : paid > 0 ? 'badge-blue' : 'badge-gold'}">${esc(expCatLabel(e.category))}</span>${esc(e.title)}
                       </div>
                       <div class="item-amount">${e.amount ? fmtWon(e.amount) : '-'}</div>
                     </div>
                     <div class="item-meta">
-                      일정: ${esc(dueStr)} · 상태: <strong class="${done ? 'pos' : 'gold'}">${done ? '이번 달 완료' : '미완료'}</strong>
+                      일정: ${esc(dueStr)} · 상태: <strong class="${done ? 'pos' : 'gold'}">${done ? '이번 달 완료' : paid > 0 ? '일부 납부' : '미완료'}</strong>
                       ${e.memo ? `<br/>${esc(e.memo)}` : ''}
                     </div>
+                    ${paid > 0 && !done ? `<div class="item-meta partial-line">이번 회차 납부 ${fmtWon(paid)}${due ? ` / ${fmtWon(due)}` : ''} · 남은 ${fmtWon(rem)}</div>` : ''}
                     <div class="item-actions">
-                      <button class="btn ${done ? '' : 'btn-green'} btn-sm" data-exp-toggle="${esc(e.id)}" type="button">${done ? '완료 취소' : '이번 달 완료'}</button>
+                      ${done
+                        ? `<button class="btn btn-sm" data-exp-toggle="${esc(e.id)}" type="button">완료 취소</button>`
+                        : canPay
+                        ? `<button class="btn btn-green btn-sm" data-exp-pay="${esc(e.id)}" type="button">납부 처리</button>`
+                        : `<button class="btn btn-green btn-sm" data-exp-toggle="${esc(e.id)}" type="button">이번 달 완료</button>`}
                       <button class="btn btn-sm" data-exp-edit="${esc(e.id)}" type="button">수정</button>
                     </div>
+                    <div class="tap-hint">탭해서 수정</div>
                   </div>
                 `;
               })
@@ -623,25 +655,40 @@ function showCollectionModal(existing) {
     <div class="field"><label>다음 수취일</label><input id="fNext" type="date" value="${esc(c.nextDate)}" /></div>
     <div class="field"><label>만기일 (선택)</label><input id="fMat" type="date" value="${esc(c.maturityDate)}" /></div>
     <div class="field"><label>메모</label><textarea id="fMemo">${esc(c.memo)}</textarea></div>
+    <label class="check-row"><input id="fInterestOnly" type="checkbox" ${c.interestOnly ? 'checked' : ''} /><span>이자만 (만기 원금 상환)</span></label>
+    ${
+      existing && colPaid(c) > 0
+        ? `<div class="item-meta partial-line">이번 회차 수금 ${fmtWon(colPaid(c))}${
+            suggestedColDue(c) ? ` / ${fmtWon(suggestedColDue(c))} · 남은 ${fmtWon(Math.max(0, suggestedColDue(c) - colPaid(c)))}` : ''
+          }</div>`
+        : ''
+    }
     <div class="modal-actions">
       ${existing ? '<button class="btn btn-danger" id="mDel" type="button">삭제</button>' : ''}
+      <button class="btn" id="mCancel" type="button">취소</button>
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
   `);
   document.getElementById('mClose').onclick = () => closeModal();
+  document.getElementById('mCancel').onclick = () => closeModal();
   const kindPicker = bindCustomSelect('fKind');
   document.getElementById('mSave').onclick = async () => {
     const kind = kindPicker.value();
     if (kind === null) return;
+    const principal = Number(document.getElementById('fPrincipal').value || 0);
+    const monthlyAmount = Number(document.getElementById('fMonthly').value || 0);
+    const baseChanged = principal !== Number(c.principal || 0) || monthlyAmount !== Number(c.monthlyAmount || 0);
     const item = {
       ...c,
       kind,
       code: document.getElementById('fCode').value.trim(),
       title: document.getElementById('fTitle').value.trim() || '새 수금',
-      principal: Number(document.getElementById('fPrincipal').value || 0),
-      monthlyAmount: Number(document.getElementById('fMonthly').value || 0),
+      principal,
+      monthlyAmount,
       nextDate: document.getElementById('fNext').value,
       maturityDate: document.getElementById('fMat').value,
+      interestOnly: document.getElementById('fInterestOnly').checked,
+      cycleDue: baseChanged ? 0 : c.cycleDue,
       memo: document.getElementById('fMemo').value.trim(),
     };
     const saved = store.upsertCollection(item);
@@ -685,10 +732,12 @@ function showAssetModal(existing) {
     <div class="field"><label>메모</label><textarea id="fMemo">${esc(a.memo)}</textarea></div>
     <div class="modal-actions">
       ${existing ? '<button class="btn btn-danger" id="mDel" type="button">삭제</button>' : ''}
+      <button class="btn" id="mCancel" type="button">취소</button>
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
   `);
   document.getElementById('mClose').onclick = () => closeModal();
+  document.getElementById('mCancel').onclick = () => closeModal();
   const catPicker = bindCustomSelect('fCat');
   document.getElementById('mSave').onclick = async () => {
     const category = catPicker.value();
@@ -754,23 +803,27 @@ function showExpenseModal(existing) {
     <div class="field"><label>메모</label><textarea id="fMemo">${esc(e.memo)}</textarea></div>
     <div class="modal-actions">
       ${existing ? '<button class="btn btn-danger" id="mDel" type="button">삭제</button>' : ''}
+      <button class="btn" id="mCancel" type="button">취소</button>
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
   `);
   document.getElementById('mClose').onclick = () => closeModal();
+  document.getElementById('mCancel').onclick = () => closeModal();
   const catPicker = bindCustomSelect('fCat');
   document.getElementById('mSave').onclick = async () => {
     const category = catPicker.value();
     if (category === null) return;
     const dueDayRaw = document.getElementById('fDueDay').value;
+    const amount = Number(document.getElementById('fAmount').value || 0);
     const item = {
       ...e,
       category,
       title: document.getElementById('fTitle').value.trim() || '새 지출',
       cycle: document.getElementById('fCycle').value,
-      amount: Number(document.getElementById('fAmount').value || 0),
+      amount,
       dueDay: dueDayRaw ? Number(dueDayRaw) : null,
       dueDate: document.getElementById('fDueDate').value,
+      cycleDue: amount !== Number(e.amount || 0) ? 0 : e.cycleDue,
       memo: document.getElementById('fMemo').value.trim(),
     };
     const saved = store.upsertExpense(item);
@@ -875,6 +928,161 @@ function showSettingsModal() {
   };
 }
 
+function showPaymentModal(type, item) {
+  const isCol = type === 'collection';
+  const ym = currentYM();
+  const today = todayLocal();
+  const paid = isCol ? colPaid(item) : expPaidAt(item, ym);
+  const initDue = isCol ? suggestedColDue(item) : suggestedExpDue(item);
+  const initRemain = Math.max(0, initDue - paid);
+  const label = isCol ? '수금' : '납부';
+  const name = isCol ? `${item.code ? `${item.code}. ` : ''}${item.title}` : item.title;
+  const logs =
+    isCol && Array.isArray(item.partialLog)
+      ? item.partialLog.filter((x) => x && Number(x.amount) > 0)
+      : [];
+  const hint = isCol
+    ? item.monthlyAmount
+      ? `월 수금액 ${fmtWon(item.monthlyAmount)}`
+      : item.rateLabel
+      ? `이율 ${item.rateLabel}`
+      : ''
+    : item.dueDay
+    ? `매월 ${item.dueDay}일`
+    : item.dueDate
+    ? `기한 ${fmtMD(item.dueDate)}`
+    : '';
+  const nextDate = isCol ? addOneMonth(item.nextDate) : '';
+
+  openModal(`
+    <div class="modal-title">
+      <span>${label} 처리</span>
+      <button class="btn btn-sm" id="pClose" type="button">닫기</button>
+    </div>
+    <div class="item-meta"><strong>${esc(name)}</strong>${hint ? ` · ${esc(hint)}` : ''}</div>
+    <div class="pay-box">
+      <div class="field">
+        <label>이번 회차 ${label}액 (원)</label>
+        <input id="pDue" type="number" inputmode="numeric" value="${initDue > 0 ? initDue : ''}" placeholder="총 ${label}액을 입력" />
+      </div>
+      <div class="pay-row">
+        <div>이미 ${isCol ? '받은' : '낸'} 금액 <strong>${fmtWon(paid)}</strong></div>
+        <div>남은 금액 <strong id="pRemain" class="gold">${fmtWon(initRemain)}</strong></div>
+      </div>
+      <div class="field">
+        <label>처리 금액 (원)</label>
+        <div class="pay-input-row">
+          <input id="pAmt" type="number" inputmode="numeric" value="${initRemain > 0 ? initRemain : ''}" placeholder="일부만 처리할 금액" />
+          <button class="btn btn-green" id="pFull" type="button">전액</button>
+        </div>
+      </div>
+      ${logs.length ? `<div class="item-meta">이번 회차 기록: ${esc(logs.map((x) => `${fmtMD(x.date)} ${fmtWon(x.amount)}`).join(' · '))}</div>` : ''}
+      <div class="pay-preview" id="pPreview"></div>
+      <div class="field-msg" id="pMsg" role="status"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="pCancel" type="button">취소</button>
+      <button class="btn btn-primary" id="pSave" type="button">${label} 처리</button>
+    </div>
+  `);
+
+  const $due = document.getElementById('pDue');
+  const $amt = document.getElementById('pAmt');
+  const $remain = document.getElementById('pRemain');
+  const $preview = document.getElementById('pPreview');
+  const $msg = document.getElementById('pMsg');
+  const readDue = () => Math.max(0, Math.round(Number($due.value || 0)));
+
+  function updatePreview() {
+    const due = readDue();
+    const amt = Math.max(0, Math.round(Number($amt.value || 0)));
+    const remain = Math.max(0, due - paid);
+    $remain.textContent = fmtWon(remain);
+    $msg.textContent = '';
+    $preview.className = 'pay-preview';
+    if (due <= 0) {
+      $preview.textContent = `이번 회차 ${label}액을 입력해 주세요.`;
+      return;
+    }
+    if (paid > 0 && due < paid) {
+      $preview.textContent = `이미 ${isCol ? '받은' : '낸'} 금액(${fmtWon(paid)})보다 이번 회차 금액이 작습니다.`;
+      $preview.classList.add('warn');
+      return;
+    }
+    if (amt <= 0) {
+      $preview.textContent = '처리 금액을 입력하거나 [전액]을 눌러 주세요.';
+      return;
+    }
+    if (amt > remain) {
+      $preview.textContent = `남은 금액(${fmtWon(remain)})보다 많습니다.`;
+      $preview.classList.add('warn');
+      return;
+    }
+    $preview.classList.add('ok');
+    if (amt === remain) {
+      $preview.textContent = isCol
+        ? `전액 완료 · 다음 수취일 ${fmtMD(nextDate)}로 넘어갑니다.`
+        : `전액 완료 · 이번 달(${ym}) 납부 완료로 표시합니다.`;
+    } else {
+      $preview.textContent = `일부 ${label} · 누적 ${fmtWon(paid + amt)} / ${fmtWon(due)} · 남은 ${fmtWon(due - paid - amt)}`;
+    }
+  }
+
+  $due.addEventListener('input', updatePreview);
+  $amt.addEventListener('input', updatePreview);
+  document.getElementById('pFull').onclick = () => {
+    const remain = Math.max(0, readDue() - paid);
+    $amt.value = remain > 0 ? String(remain) : '';
+    updatePreview();
+  };
+  document.getElementById('pClose').onclick = () => closeModal();
+  document.getElementById('pCancel').onclick = () => closeModal();
+  document.getElementById('pSave').onclick = async () => {
+    const plan = isCol
+      ? planCollectionPayment(item, $due.value, $amt.value, today)
+      : planExpensePayment(item, $due.value, $amt.value, ym, today);
+    if (!plan.ok) {
+      $msg.textContent = plan.error;
+      return;
+    }
+    if (isCol) {
+      const saved = store.upsertCollection(plan.update);
+      toast(
+        plan.full
+          ? `${fmtMD(today)} 수금 완료 · 다음 ${fmtMD(plan.nextDate)}`
+          : `부분 수금 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
+      );
+      closeModal();
+      await pushOne('collection', saved);
+    } else {
+      const saved = store.upsertExpense(plan.update);
+      toast(
+        plan.full
+          ? `${fmtMD(today)} 납부 완료`
+          : `부분 납부 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
+      );
+      closeModal();
+      await pushOne('expense', saved);
+    }
+  };
+  updatePreview();
+}
+
+// 항목 카드 탭 → 수정 모달. 카드 안 버튼을 누를 때는 열지 않는다.
+function bindCardOpen(el, fn) {
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('button, input, select, textarea, a')) return;
+    fn();
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fn();
+    }
+  });
+}
+
 function bindViewEvents() {
   const st = store.get();
   document.getElementById('qAddCol')?.addEventListener('click', () => showCollectionModal(null));
@@ -894,20 +1102,38 @@ function bindViewEvents() {
     }
   });
 
-  document.querySelectorAll('[data-col-done]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const item = st.collections.find((c) => c.id === btn.dataset.colDone);
-      if (!item) return;
-      const today = todayLocal();
-      const next = addOneMonth(item.nextDate);
-      const saved = store.upsertCollection({
-        ...item,
-        lastReceivedAt: today,
-        nextDate: next,
-        memo: `${fmtMD(today)} 입금(${fmtMD(item.nextDate)}분) → 다음 ${fmtMD(next)}`,
-      });
-      toast(`${fmtMD(today)} 입금 처리 · 다음 예정 ${fmtMD(next)}`);
-      await pushOne('collection', saved);
+  document.querySelectorAll('[data-col-pay]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = st.collections.find((c) => c.id === btn.dataset.colPay);
+      if (item) showPaymentModal('collection', item);
+    });
+  });
+
+  document.querySelectorAll('[data-exp-pay]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = st.expenses.find((e) => e.id === btn.dataset.expPay);
+      if (item) showPaymentModal('expense', item);
+    });
+  });
+
+  document.querySelectorAll('[data-open-col]').forEach((el) => {
+    bindCardOpen(el, () => {
+      const item = st.collections.find((c) => c.id === el.dataset.openCol);
+      if (item) showCollectionModal(item);
+    });
+  });
+
+  document.querySelectorAll('[data-open-exp]').forEach((el) => {
+    bindCardOpen(el, () => {
+      const item = st.expenses.find((e) => e.id === el.dataset.openExp);
+      if (item) showExpenseModal(item);
+    });
+  });
+
+  document.querySelectorAll('[data-open-asset]').forEach((el) => {
+    bindCardOpen(el, () => {
+      const item = st.assets.find((a) => a.id === el.dataset.openAsset);
+      if (item) showAssetModal(item);
     });
   });
 
@@ -949,6 +1175,7 @@ function bindViewEvents() {
       const saved = store.upsertExpense({
         ...item,
         paidMonth: nextPaid,
+        paidAmount: nextPaid ? Number(item.paidAmount || 0) : 0,
         memo: nextPaid ? `${fmtMD(today)} 납부 완료` : item.memo,
       });
       toast(nextPaid ? `${fmtMD(today)} 납부 완료로 표시했어요` : '완료 표시를 취소했어요');

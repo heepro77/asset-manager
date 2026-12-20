@@ -239,6 +239,29 @@ html, body {
   gap: 8px;
 }
 
+.item-card.tappable {
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.item-card.tappable:active {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.tap-hint {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: right;
+  opacity: 0.85;
+}
+
+.partial-line {
+  color: var(--blue);
+  font-weight: 700;
+}
+
 .item-top {
   display: flex;
   justify-content: space-between;
@@ -285,6 +308,7 @@ html, body {
 .badge-gold { background: var(--accent-dim); color: var(--accent); }
 .badge-green { background: var(--green-dim); color: var(--green); }
 .badge-red { background: var(--red-dim); color: var(--red); }
+.badge-blue { background: rgba(96, 165, 250, 0.16); color: var(--blue); }
 
 .format-box {
   background: #0b1120;
@@ -429,6 +453,65 @@ html, body {
 }
 
 .modal-actions .btn { flex: 1; }
+
+/* ---------- 부분 수금·납부 ---------- */
+.pay-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pay-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pay-row strong {
+  font-size: 17px;
+  color: var(--text);
+}
+
+.pay-row strong.gold { color: var(--accent); }
+
+.pay-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.pay-input-row input { flex: 1; min-width: 0; }
+.pay-input-row .btn { flex-shrink: 0; min-width: 82px; }
+
+.pay-preview {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.pay-preview.ok { color: var(--green); }
+.pay-preview.warn { color: var(--red); }
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
 
 .toast {
   position: fixed;
