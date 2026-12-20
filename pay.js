@@ -1,7 +1,8 @@
 // pay.js — 부분 수금·부분 납부 계산 (화면과 분리된 순수 함수)
 // 누적 금액은 DB 스키마 변경 없이 item 객체(= am_* 테이블의 data jsonb) 안에 저장한다.
-//   수금: cycleDue(이번 회차 수금액), paidAmount(이번 회차 누적), partialLog(이번 회차 기록)
-//   지출: cycleDue(이번 회차 납부액), paidAmount, paidPeriod(누적 기준 월 YYYY-MM)
+//   수금/지출 공통: cycleDue(이번 회차 금액), paidAmount(이번 회차 누적), partialLog(이번 회차 기록),
+//                   payHistory(최근 처리 내역 [{ date, amount }] 마지막 40건)
+//   지출: paidPeriod(누적 기준 월 YYYY-MM), paidMonth(완료한 달 YYYY-MM)
 
 export function won(n) {
   const num = Number(n || 0);
@@ -27,6 +28,22 @@ export function addOneMonth(iso) {
   return `${nextY}-${String(nextM).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
 }
 
+function isIsoDate(s) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+}
+
+function historyOf(item) {
+  return Array.isArray(item && item.payHistory) ? item.payHistory.filter((x) => x && isIsoDate(x.date) && Number(x.amount) > 0) : [];
+}
+
+function pushHistory(item, date, amount) {
+  return historyOf(item).concat([{ date, amount }]).slice(-40);
+}
+
+function logOf(item) {
+  return Array.isArray(item && item.partialLog) ? item.partialLog.filter((x) => x && Number(x.amount) > 0) : [];
+}
+
 /* ---------- 수금 ---------- */
 
 export function colPaid(item) {
@@ -48,12 +65,14 @@ export function suggestedColDue(c) {
   return 0;
 }
 
-export function planCollectionPayment(item, dueInput, amountInput, today) {
+export function planCollectionPayment(item, dueInput, amountInput, payDate) {
   const due = Math.max(0, Math.round(Number(dueInput) || 0));
   const amount = Math.max(0, Math.round(Number(amountInput) || 0));
+  const date = String(payDate || '');
   const paid = colPaid(item);
 
   if (due <= 0) return { ok: false, error: '이번 회차 수금액을 입력해 주세요.' };
+  if (!isIsoDate(date)) return { ok: false, error: '수금 일자를 입력해 주세요.' };
   if (paid > 0 && due < paid) {
     return { ok: false, error: `이미 받은 금액(${won(paid)})보다 이번 회차 수금액이 작습니다.` };
   }
@@ -65,7 +84,7 @@ export function planCollectionPayment(item, dueInput, amountInput, today) {
 
   const newPaid = paid + amount;
   const full = newPaid >= due;
-  const prevLog = Array.isArray(item.partialLog) ? item.partialLog : [];
+  const payHistory = pushHistory(item, date, amount);
 
   if (full) {
     const next = addOneMonth(item.nextDate);
@@ -74,6 +93,7 @@ export function planCollectionPayment(item, dueInput, amountInput, today) {
       full: true,
       due,
       amount,
+      date,
       newPaid: due,
       remaining: 0,
       nextDate: next,
@@ -82,22 +102,21 @@ export function planCollectionPayment(item, dueInput, amountInput, today) {
         cycleDue: due,
         paidAmount: 0,
         partialLog: [],
-        lastReceivedAt: today,
+        payHistory,
+        lastReceivedAt: date,
         nextDate: next,
-        memo: `${md(today)} 입금(${md(item.nextDate)}분) → 다음 ${md(next)}`,
+        memo: `${md(date)} 입금(${md(item.nextDate)}분) → 다음 ${md(next)}`,
       },
     };
   }
 
-  const log = prevLog
-    .filter((x) => x && Number(x.amount) > 0)
-    .concat([{ date: today, amount }])
-    .slice(-20);
+  const log = logOf(item).concat([{ date, amount }]).slice(-20);
   return {
     ok: true,
     full: false,
     due,
     amount,
+    date,
     newPaid,
     remaining: due - newPaid,
     update: {
@@ -105,7 +124,8 @@ export function planCollectionPayment(item, dueInput, amountInput, today) {
       cycleDue: due,
       paidAmount: newPaid,
       partialLog: log,
-      lastReceivedAt: today,
+      payHistory,
+      lastReceivedAt: date,
     },
   };
 }
@@ -127,12 +147,14 @@ export function suggestedExpDue(e) {
   return Math.max(0, Math.round(Number(e.amount || 0)));
 }
 
-export function planExpensePayment(item, dueInput, amountInput, ym, today) {
+export function planExpensePayment(item, dueInput, amountInput, ym, payDate) {
   const due = Math.max(0, Math.round(Number(dueInput) || 0));
   const amount = Math.max(0, Math.round(Number(amountInput) || 0));
+  const date = String(payDate || '');
   const paid = expPaidAt(item, ym);
 
   if (due <= 0) return { ok: false, error: '이번 회차 납부액을 입력해 주세요.' };
+  if (!isIsoDate(date)) return { ok: false, error: '납부 일자를 입력해 주세요.' };
   if (paid > 0 && due < paid) {
     return { ok: false, error: `이미 낸 금액(${won(paid)})보다 이번 회차 납부액이 작습니다.` };
   }
@@ -144,6 +166,7 @@ export function planExpensePayment(item, dueInput, amountInput, ym, today) {
 
   const newPaid = paid + amount;
   const full = newPaid >= due;
+  const payHistory = pushHistory(item, date, amount);
 
   if (full) {
     return {
@@ -151,6 +174,7 @@ export function planExpensePayment(item, dueInput, amountInput, ym, today) {
       full: true,
       due,
       amount,
+      date,
       newPaid: due,
       remaining: 0,
       update: {
@@ -159,16 +183,20 @@ export function planExpensePayment(item, dueInput, amountInput, ym, today) {
         paidAmount: 0,
         paidPeriod: ym,
         paidMonth: ym,
-        memo: `${md(today)} 납부 완료`,
+        partialLog: [],
+        payHistory,
+        memo: `${md(date)} 납부 완료`,
       },
     };
   }
 
+  const log = logOf(item).concat([{ date, amount }]).slice(-20);
   return {
     ok: true,
     full: false,
     due,
     amount,
+    date,
     newPaid,
     remaining: due - newPaid,
     update: {
@@ -177,6 +205,8 @@ export function planExpensePayment(item, dueInput, amountInput, ym, today) {
       paidAmount: newPaid,
       paidPeriod: ym,
       paidMonth: '',
+      partialLog: log,
+      payHistory,
     },
   };
 }
