@@ -10,6 +10,8 @@ import {
   planCollectionPayment,
   planExpensePayment,
   addOneMonth,
+  collectionLockInfo,
+  expenseLockInfo,
 } from './pay.js';
 
 let currentTab = 'home';
@@ -62,6 +64,13 @@ function fmtMD(iso) {
   return `${Number(parts[1])}/${Number(parts[2])}`;
 }
 
+function monthLabel(iso) {
+  if (!iso) return '';
+  const parts = String(iso).split('-');
+  if (parts.length < 2) return '';
+  return `${Number(parts[1])}월`;
+}
+
 function todayLocal() {
   const d = new Date();
   const y = d.getFullYear();
@@ -100,6 +109,9 @@ function toast(msg) {
 /* ---------- 히스토리 (안드로이드 뒤로가기) ---------- */
 
 let pendingHistoryBacks = 0;
+let modalOpenedAt = 0;
+// 지출 완료/취소 버튼 연타로 상태가 뒤집히지 않게 막는 항목별 타임스탬프
+const expToggleAt = new Map();
 
 function pushHistory(state) {
   try {
@@ -114,6 +126,7 @@ function isModalOpen() {
 function openModal(html, opts = {}) {
   $modalBody.innerHTML = html;
   $modalBackdrop.classList.remove('hidden');
+  modalOpenedAt = Date.now();
   if (!opts.replace) pushHistory({ amView: 'modal', tab: currentTab });
 }
 
@@ -129,7 +142,8 @@ function closeModal(opts = {}) {
 }
 
 $modalBackdrop.addEventListener('click', (e) => {
-  if (e.target === $modalBackdrop) closeModal();
+  // 방금 열린 모달이 버튼 연타 두 번째 탭에 바로 닫히지 않도록 잠깐 무시
+  if (e.target === $modalBackdrop && Date.now() - modalOpenedAt > 350) closeModal();
 });
 
 const ASSET_CATS = {
@@ -300,11 +314,13 @@ function renderHome(st) {
     .filter((e) => !e.deleted && e.cycle === 'monthly')
     .reduce((s, e) => s + Number(e.amount || 0), 0);
 
+  const today = todayLocal();
   const upcoming = [];
   for (const c of activeCols) {
     if (c.nextDate) {
       const due = suggestedColDue(c);
       const paid = colPaid(c);
+      const lockInfo = collectionLockInfo(c, today);
       upcoming.push({
         type: 'col',
         id: c.id,
@@ -315,6 +331,7 @@ function renderHome(st) {
         partial:
           paid > 0 ? partialText('수금', paid, due, c.partialLog) : '',
         lastReceivedAt: c.lastReceivedAt || '',
+        locked: lockInfo.locked,
         badgeClass: paid > 0 ? 'badge-blue' : 'badge-green',
       });
     }
@@ -386,7 +403,7 @@ function renderHome(st) {
             <div class="item-card tappable" data-open-${u.type === 'col' ? 'col' : 'exp'}="${esc(u.id)}" tabindex="0">
               <div class="item-top">
                 <div class="item-title">
-                  <span class="badge ${u.badgeClass}">${esc(u.kind)}</span>${esc(u.title)}
+                  <span class="badge ${u.badgeClass}">${esc(u.kind)}</span>${u.locked ? '<span class="badge badge-green">이번 회차 완료</span>' : ''}${esc(u.title)}
                 </div>
                 <div class="item-amount gold">${esc(ddayLabel(u.date))}</div>
               </div>
@@ -438,11 +455,12 @@ function renderCollections(st) {
           const valStr = c.monthlyAmount ? fmtWon(c.monthlyAmount) : c.rateLabel || '-';
           const paid = colPaid(c);
           const due = suggestedColDue(c);
+          const lockInfo = collectionLockInfo(c, todayLocal());
           return `
             <div class="item-card tappable" data-open-col="${esc(c.id)}" tabindex="0">
               <div class="item-top">
                 <div class="item-title">
-                  <span class="badge badge-gold">${esc(badge)}</span>${paid > 0 ? '<span class="badge badge-blue">일부 수금</span>' : ''}${esc(c.code ? `${c.code}. ` : '')}${esc(c.title)}
+                  <span class="badge badge-gold">${esc(badge)}</span>${paid > 0 ? '<span class="badge badge-blue">일부 수금</span>' : ''}${lockInfo.locked ? '<span class="badge badge-green">이번 회차 완료</span>' : ''}${esc(c.code ? `${c.code}. ` : '')}${esc(c.title)}
                 </div>
                 <div class="item-amount pos">${esc(valStr)}</div>
               </div>
@@ -453,6 +471,7 @@ function renderCollections(st) {
                 ${c.memo ? `<br/>${esc(c.memo)}` : ''}
               </div>
               ${paid > 0 ? `<div class="item-meta partial-line">${esc(partialText('수금', paid, due, c.partialLog))}</div>` : ''}
+              ${lockInfo.locked ? `<div class="item-meta lock-line">이번 회차 수금 완료 · 다음 수취일 ${esc(fmtMD(c.nextDate))} (${esc(monthLabel(c.nextDate))}) 예정</div>` : ''}
               <div class="item-actions">
                 <button class="btn btn-green btn-sm" data-col-pay="${esc(c.id)}" type="button">수금 처리</button>
                 <button class="btn btn-sm" data-col-partial="${esc(c.id)}" type="button">일부 수금</button>
@@ -652,7 +671,7 @@ function render() {
 
 /* ---------- 모달 폼 ---------- */
 
-function showCollectionModal(existing) {
+function showCollectionModal(existing, opts = {}) {
   const c = existing || {
     id: `col_${Date.now()}`,
     code: '',
@@ -700,7 +719,7 @@ function showCollectionModal(existing) {
       <button class="btn" id="mCancel" type="button">취소</button>
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
-  `);
+  `, opts.replace ? { replace: true } : {});
   document.getElementById('mClose').onclick = () => closeModal();
   document.getElementById('mCancel').onclick = () => closeModal();
   const kindPicker = bindCustomSelect('fKind');
@@ -796,7 +815,7 @@ function showAssetModal(existing) {
   }
 }
 
-function showExpenseModal(existing) {
+function showExpenseModal(existing, opts = {}) {
   const e = existing || {
     id: `exp_${Date.now()}`,
     title: '',
@@ -839,7 +858,7 @@ function showExpenseModal(existing) {
       <button class="btn" id="mCancel" type="button">취소</button>
       <button class="btn btn-primary" id="mSave" type="button">저장</button>
     </div>
-  `);
+  `, opts.replace ? { replace: true } : {});
   document.getElementById('mClose').onclick = () => closeModal();
   document.getElementById('mCancel').onclick = () => closeModal();
   const catPicker = bindCustomSelect('fCat');
@@ -961,11 +980,76 @@ function showSettingsModal() {
   };
 }
 
+// 이미 이번 회차가 끝난 항목(오늘 수금 완료 / 다음 수취일이 다음 달 이후 / 이번 달 납부 완료)은
+// 수금·납부 모달을 열지 않고 안내만 보여준다. (두 달치 선이월 원천 차단)
+function showPaymentBlockedNotice(type, item, opts = {}) {
+  const isCol = type === 'collection';
+  const today = todayLocal();
+  const ym = currentYM();
+  const name = isCol ? `${item.code ? `${item.code}. ` : ''}${item.title}` : item.title;
+  const colInfo = isCol ? collectionLockInfo(item, today) : null;
+  let title = '수금 처리 안내';
+  let badge = '이번 회차 완료';
+  let main = '';
+  let detail = '';
+  if (isCol) {
+    const parts = [];
+    if (colInfo.collectedToday) parts.push(`오늘(${fmtMD(today)}) 이미 수금 완료한 항목입니다.`);
+    if (colInfo.nextBeyondMonth) {
+      parts.push(`이미 이번 회차 수금이 완료되어 다음 달(${monthLabel(colInfo.nextDate)}) 예정입니다.`);
+    }
+    main = parts.join(' ');
+    detail = `다음 수취일 ${fmtMD(colInfo.nextDate)} (${colInfo.nextDate || '-'})${item.lastReceivedAt ? ` · 최근 입금 ${fmtMD(item.lastReceivedAt)}` : ''}`;
+  } else {
+    title = '납부 처리 안내';
+    badge = '이번 달 완료';
+    main = `이번 달(${monthLabel(`${ym}-01`)}) 이미 납부 완료된 항목입니다.`;
+    detail = '완료를 취소하려면 카드의 [완료 취소]를 눌러 주세요.';
+  }
+  openModal(
+    `
+    <div class="modal-title">
+      <span>${esc(title)}</span>
+      <button class="btn btn-sm" id="lClose" type="button">닫기</button>
+    </div>
+    <div class="lock-notice">
+      <div><span class="badge badge-green">${esc(badge)}</span><strong>${esc(name)}</strong></div>
+      <div class="lock-msg-main">${esc(main)}</div>
+      <div class="item-meta">${esc(detail)}</div>
+      ${isCol ? '<div class="item-meta">날짜 변경이 필요하면 카드를 탭해 직접 수정해 주세요.</div>' : ''}
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="lClose2" type="button">닫기</button>
+      <button class="btn btn-primary" id="lEdit" type="button">카드 수정</button>
+    </div>
+  `,
+    opts.replace ? { replace: true } : {}
+  );
+  document.getElementById('lClose').onclick = () => closeModal();
+  document.getElementById('lClose2').onclick = () => closeModal();
+  document.getElementById('lEdit').onclick = () => {
+    const st = store.get();
+    const latest = isCol ? st.collections.find((c) => c.id === item.id) : st.expenses.find((e) => e.id === item.id);
+    if (!latest) {
+      closeModal();
+      return;
+    }
+    if (isCol) showCollectionModal(latest, { replace: true });
+    else showExpenseModal(latest, { replace: true });
+  };
+}
+
 function showPaymentModal(type, item, opts = {}) {
   const isCol = type === 'collection';
   const partialMode = Boolean(opts.partial);
   const ym = currentYM();
   const today = todayLocal();
+  // 혹시라도 잠긴 항목이 들어오면 모달 대신 안내로 막는다.
+  const preLock = isCol ? collectionLockInfo(item, today) : expenseLockInfo(item, ym);
+  if (preLock.locked) {
+    showPaymentBlockedNotice(type, item, { replace: Boolean(opts.replace) });
+    return;
+  }
   const paid = isCol ? colPaid(item) : expPaidAt(item, ym);
   const initDue = isCol ? suggestedColDue(item) : suggestedExpDue(item);
   const initRemain = Math.max(0, initDue - paid);
@@ -988,6 +1072,11 @@ function showPaymentModal(type, item, opts = {}) {
     : '';
   const nextDate = isCol ? addOneMonth(item.nextDate) : '';
   const initAmt = partialMode ? '' : initRemain > 0 ? initRemain : '';
+  // 모달을 연 시점의 항목 상태 스냅샷 — 저장 직전에 최신 상태와 비교해 이미 처리가 끝났으면 막는다.
+  const snapshotUpdatedAt = item.updatedAt || '';
+  const snapshotState = isCol
+    ? `${item.nextDate || ''}|${colPaid(item)}|${item.lastReceivedAt || ''}`
+    : `${item.paidMonth || ''}|${expPaidAt(item, ym)}|${Array.isArray(item.payHistory) ? item.payHistory.length : 0}`;
 
   openModal(`
     <div class="modal-title">
@@ -1086,33 +1175,67 @@ function showPaymentModal(type, item, opts = {}) {
   };
   document.getElementById('pClose').onclick = () => closeModal();
   document.getElementById('pCancel').onclick = () => closeModal();
-  document.getElementById('pSave').onclick = async () => {
+  const $save = document.getElementById('pSave');
+  let saving = false;
+  $save.onclick = async () => {
+    if (saving) return; // 연타(더블탭) 방지
+    $msg.textContent = '';
     const payDate = readDate();
+    // 클로저의 옛 item이 아니라 저장소의 최신 항목을 다시 읽어 판단한다.
+    const snap = store.get();
+    const latest = isCol
+      ? snap.collections.find((c) => c.id === item.id)
+      : snap.expenses.find((e) => e.id === item.id);
+    if (!latest) {
+      $msg.textContent = '항목을 찾을 수 없습니다.';
+      return;
+    }
+    const latestState = isCol
+      ? `${latest.nextDate || ''}|${colPaid(latest)}|${latest.lastReceivedAt || ''}`
+      : `${latest.paidMonth || ''}|${expPaidAt(latest, ym)}|${Array.isArray(latest.payHistory) ? latest.payHistory.length : 0}`;
+    if ((latest.updatedAt || '') !== snapshotUpdatedAt || latestState !== snapshotState) {
+      $msg.textContent = '이미 처리되었거나 항목이 변경되었습니다. 창을 닫고 다시 확인해 주세요.';
+      toast('이미 처리된 항목이에요');
+      return;
+    }
+    const lock = isCol ? collectionLockInfo(latest, todayLocal()) : expenseLockInfo(latest, currentYM());
+    if (lock.locked) {
+      showPaymentBlockedNotice(type, latest, { replace: true });
+      return;
+    }
     const plan = isCol
-      ? planCollectionPayment(item, $due.value, $amt.value, payDate)
-      : planExpensePayment(item, $due.value, $amt.value, ym, payDate);
+      ? planCollectionPayment(latest, $due.value, $amt.value, payDate)
+      : planExpensePayment(latest, $due.value, $amt.value, ym, payDate);
     if (!plan.ok) {
       $msg.textContent = plan.error;
       return;
     }
-    if (isCol) {
-      const saved = store.upsertCollection(plan.update);
-      toast(
-        plan.full
-          ? `${fmtMD(payDate)} 수금 완료 · 다음 ${fmtMD(plan.nextDate)}`
-          : `${fmtMD(payDate)} 부분 수금 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
-      );
-      closeModal();
-      await pushOne('collection', saved);
-    } else {
-      const saved = store.upsertExpense(plan.update);
-      toast(
-        plan.full
-          ? `${fmtMD(payDate)} 납부 완료`
-          : `${fmtMD(payDate)} 부분 납부 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
-      );
-      closeModal();
-      await pushOne('expense', saved);
+    // 저장이 끝날 때까지 버튼을 즉시 잠가 두 번 호출되지 않게 한다.
+    saving = true;
+    $save.disabled = true;
+    $save.textContent = '처리 중...';
+    try {
+      if (isCol) {
+        const saved = store.upsertCollection(plan.update);
+        toast(
+          plan.full
+            ? `${fmtMD(payDate)} 수금 완료 · 다음 ${fmtMD(plan.nextDate)}`
+            : `${fmtMD(payDate)} 부분 수금 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
+        );
+        closeModal();
+        await pushOne('collection', saved);
+      } else {
+        const saved = store.upsertExpense(plan.update);
+        toast(
+          plan.full
+            ? `${fmtMD(payDate)} 납부 완료`
+            : `${fmtMD(payDate)} 부분 납부 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
+        );
+        closeModal();
+        await pushOne('expense', saved);
+      }
+    } finally {
+      saving = false;
     }
   };
   updatePreview();
@@ -1154,29 +1277,50 @@ function bindViewEvents() {
 
   document.querySelectorAll('[data-col-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const item = st.collections.find((c) => c.id === btn.dataset.colPay);
-      if (item) showPaymentModal('collection', item);
+      const item = store.get().collections.find((c) => c.id === btn.dataset.colPay);
+      if (!item) return;
+      // 이번 회차 완료(오늘 완료 / 다음 수취일이 다음 달 이후)면 모달 없이 안내로 막는다.
+      if (collectionLockInfo(item, todayLocal()).locked) {
+        showPaymentBlockedNotice('collection', item);
+        return;
+      }
+      showPaymentModal('collection', item);
     });
   });
 
   document.querySelectorAll('[data-col-partial]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const item = st.collections.find((c) => c.id === btn.dataset.colPartial);
-      if (item) showPaymentModal('collection', item, { partial: true });
+      const item = store.get().collections.find((c) => c.id === btn.dataset.colPartial);
+      if (!item) return;
+      if (collectionLockInfo(item, todayLocal()).locked) {
+        showPaymentBlockedNotice('collection', item);
+        return;
+      }
+      showPaymentModal('collection', item, { partial: true });
     });
   });
 
   document.querySelectorAll('[data-exp-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const item = st.expenses.find((e) => e.id === btn.dataset.expPay);
-      if (item) showPaymentModal('expense', item);
+      const item = store.get().expenses.find((e) => e.id === btn.dataset.expPay);
+      if (!item) return;
+      if (expenseLockInfo(item, currentYM()).locked) {
+        showPaymentBlockedNotice('expense', item);
+        return;
+      }
+      showPaymentModal('expense', item);
     });
   });
 
   document.querySelectorAll('[data-exp-partial]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const item = st.expenses.find((e) => e.id === btn.dataset.expPartial);
-      if (item) showPaymentModal('expense', item, { partial: true });
+      const item = store.get().expenses.find((e) => e.id === btn.dataset.expPartial);
+      if (!item) return;
+      if (expenseLockInfo(item, currentYM()).locked) {
+        showPaymentBlockedNotice('expense', item);
+        return;
+      }
+      showPaymentModal('expense', item, { partial: true });
     });
   });
 
@@ -1231,7 +1375,12 @@ function bindViewEvents() {
 
   document.querySelectorAll('[data-exp-toggle]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const item = st.expenses.find((e) => e.id === btn.dataset.expToggle);
+      const id = btn.dataset.expToggle;
+      const now = Date.now();
+      // 같은 버튼 연타로 완료가 곧바로 취소/재처리로 뒤집히지 않게 한다.
+      if (now - (expToggleAt.get(id) || 0) < 700) return;
+      expToggleAt.set(id, now);
+      const item = store.get().expenses.find((e) => e.id === id);
       if (!item) return;
       const ym = currentYM();
       const today = todayLocal();

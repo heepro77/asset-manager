@@ -17,6 +17,38 @@ export function md(iso) {
   return `${Number(parts[1])}/${Number(parts[2])}`;
 }
 
+/* ---------- 중복 수금 · 선이월 차단 ---------- */
+
+// 수금 항목이 '이미 이번 회차 완료'라서 수금 처리/일부 수금/다음 달 선이월을 막아야 하는지 판정.
+//  - collectedToday: 오늘 이미 완료함(paidAmount 0 + lastReceivedAt === 오늘).
+//    일부만 받은 상태(paidAmount > 0)는 오늘 나머지를 마저 받는 정상 흐름이므로 막지 않는다.
+//  - nextBeyondMonth: 다음 수취일이 이번 달보다 이후(다음 달 이상)라 이미 이번 회차가 끝난 상태.
+//    (이자를 두 달치 먼저 넘기는 선이월 금지)
+export function collectionLockInfo(item, todayIso) {
+  const today = String(todayIso || '');
+  const paid = colPaid(item);
+  const last = String((item && item.lastReceivedAt) || '');
+  const nextDate = String((item && item.nextDate) || '');
+  const todayValid = isIsoDate(today);
+  const collectedToday = todayValid && paid === 0 && last === today;
+  const nextBeyondMonth = todayValid && isIsoDate(nextDate) && nextDate.slice(0, 7) > today.slice(0, 7);
+  return {
+    locked: collectedToday || nextBeyondMonth,
+    collectedToday,
+    nextBeyondMonth,
+    paid,
+    lastReceivedAt: last,
+    nextDate,
+  };
+}
+
+// 지출 항목이 이번 달(ym) 이미 납부 완료 상태인지 판정.
+export function expenseLockInfo(item, ym) {
+  const paidMonth = String((item && item.paidMonth) || '');
+  const locked = Boolean(paidMonth) && paidMonth === String(ym || '');
+  return { locked, paidMonth };
+}
+
 export function addOneMonth(iso) {
   if (!iso) return '';
   const [y, m, day] = String(iso).split('-').map(Number);

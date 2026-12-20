@@ -262,6 +262,11 @@ html, body {
   font-weight: 700;
 }
 
+.lock-line {
+  color: var(--green);
+  font-weight: 700;
+}
+
 .item-top {
   display: flex;
   justify-content: space-between;
@@ -494,6 +499,33 @@ html, body {
 
 .pay-preview.ok { color: var(--green); }
 .pay-preview.warn { color: var(--red); }
+
+/* 이번 회차 완료 등으로 수금·납부가 막힌 안내 */
+.lock-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: var(--green-dim);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.lock-msg-main {
+  font-weight: 800;
+  color: var(--text);
+}
+
+.lock-notice .item-meta {
+  font-weight: 500;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 
 .check-row {
   display: flex;
