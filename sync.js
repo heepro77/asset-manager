@@ -1,8 +1,58 @@
 // sync.js — Supabase 동기화 (jcwqckpeermclndcerqq · am_* 테이블)
+// 오프라인이거나 전송에 실패한 변경은 localStorage 큐에 쌓아 두고,
+// 연결되면(앱 시작 · online · 화면 복귀 · 수동 동기화) 순서대로 DB에 반영합니다.
 import { store } from './store.js';
 
 export const SB_URL = 'https://jcwqckpeermclndcerqq.supabase.co';
 const SB_KEY = 'sb_publishable_g4AH8ZbBoj3STVdgnRPeuA_lMxAicek';
+
+const QUEUE_KEY = 'asset-manager:queue:v1';
+let queue = loadQueue();
+
+function loadQueue() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((x) => x && x.kind && x.item && x.item.id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveQueue() {
+  try {
+    if (queue.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    else localStorage.removeItem(QUEUE_KEY);
+  } catch {}
+}
+
+export function pendingCount() {
+  return queue.length;
+}
+
+export function isOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function emitState() {
+  try {
+    if (typeof window !== 'undefined' && window.dispatchEvent) {
+      window.dispatchEvent(new CustomEvent('am-sync-state', { detail: { pending: queue.length, online: isOnline() } }));
+    }
+  } catch {}
+}
+
+function enqueue(kind, item) {
+  if (!item || !item.id) return;
+  queue = queue.filter((x) => !(x.kind === kind && x.item.id === item.id));
+  queue.push({
+    rid: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    kind,
+    item: JSON.parse(JSON.stringify(item)),
+    at: new Date().toISOString(),
+  });
+  saveQueue();
+  emitState();
+}
 
 const headers = {
   apikey: SB_KEY,
@@ -122,6 +172,12 @@ async function upsertTable(table, rows) {
   if (!res.ok) throw new Error(`${table} upsert ${res.status}`);
 }
 
+async function upsertOne(kind, item) {
+  if (kind === 'collection') await upsertTable('am_collections', [colToRow(item)]);
+  if (kind === 'asset') await upsertTable('am_assets', [assetToRow(item)]);
+  if (kind === 'expense') await upsertTable('am_expenses', [expToRow(item)]);
+}
+
 function mergeByUpdated(localList, remoteList) {
   const map = new Map();
   for (const item of localList) map.set(item.id, item);
@@ -134,8 +190,36 @@ function mergeByUpdated(localList, remoteList) {
   return Array.from(map.values());
 }
 
+/** 밀려 있는 변경을 오래된 것부터 차례로 올린다. 실패하면 그 자리에서 멈추고 큐에 남긴다. */
+export async function flushQueue() {
+  if (!queue.length) return 0;
+  if (!isOnline()) {
+    emitState();
+    return 0;
+  }
+  let sent = 0;
+  const snapshot = queue.slice();
+  for (const q of snapshot) {
+    try {
+      await upsertOne(q.kind, q.item);
+      const i = queue.findIndex((x) => x.rid === q.rid);
+      if (i >= 0) {
+        queue.splice(i, 1);
+        saveQueue();
+        sent += 1;
+        emitState();
+      }
+    } catch {
+      emitState();
+      return sent;
+    }
+  }
+  return sent;
+}
+
 export async function syncAll() {
   try {
+    if (!isOnline()) throw new Error('오프라인');
     const [rCols, rAssets, rExps] = await Promise.all([
       fetchTable('am_collections'),
       fetchTable('am_assets'),
@@ -152,20 +236,35 @@ export async function syncAll() {
       upsertTable('am_expenses', expenses.map(expToRow)),
     ]);
 
+    // 모든 로컬 항목을 서버에 올렸으니 기기에 쌓여 있던 대기 큐도 비운다.
+    if (queue.length) {
+      queue = [];
+      saveQueue();
+    }
     store.replaceAll({ collections: cols, assets, expenses, lastSyncAt: new Date().toISOString() });
+    emitState();
     return { ok: true };
   } catch (err) {
+    emitState();
     return { ok: false, error: String(err?.message || err) };
   }
 }
 
 export async function pushOne(kind, item) {
-  try {
-    if (kind === 'collection') await upsertTable('am_collections', [colToRow(item)]);
-    if (kind === 'asset') await upsertTable('am_assets', [assetToRow(item)]);
-    if (kind === 'expense') await upsertTable('am_expenses', [expToRow(item)]);
-    return true;
-  } catch {
-    return false;
+  if (!item || !item.id) return false;
+  if (isOnline()) {
+    try {
+      await upsertOne(kind, item);
+      // 이 항목의 예전 대기분은 성공한 새 값으로 대신되었으니 지운다.
+      const before = queue.length;
+      queue = queue.filter((x) => !(x.kind === kind && x.item.id === item.id));
+      if (queue.length !== before) saveQueue();
+      emitState();
+      return true;
+    } catch {
+      /* 오프라인·네트워크 오류 → 아래 큐에 넣는다 */
+    }
   }
+  enqueue(kind, item);
+  return false;
 }

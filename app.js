@@ -1,6 +1,6 @@
 // app.js — 자산관리 앱 메인
 import { store } from './store.js';
-import { syncAll, pushOne } from './sync.js';
+import { syncAll, pushOne, pendingCount } from './sync.js';
 import { initLock, lockNow, changePassword, hasCustomPassword } from './lock.js';
 import {
   colPaid,
@@ -745,14 +745,14 @@ function showCollectionModal(existing, opts = {}) {
     const saved = store.upsertCollection(item);
     closeModal();
     toast('저장했어요');
-    await pushOne('collection', saved);
+    await pushChange('collection', saved);
   };
   if (existing) {
     document.getElementById('mDel').onclick = async () => {
       const saved = store.upsertCollection({ ...c, active: false });
       closeModal();
       toast('삭제했어요');
-      await pushOne('collection', saved);
+      await pushChange('collection', saved);
     };
   }
 }
@@ -803,14 +803,14 @@ function showAssetModal(existing) {
     const saved = store.upsertAsset(item);
     closeModal();
     toast('저장했어요');
-    await pushOne('asset', saved);
+    await pushChange('asset', saved);
   };
   if (existing) {
     document.getElementById('mDel').onclick = async () => {
       const saved = store.upsertAsset({ ...a, deleted: true });
       closeModal();
       toast('삭제했어요');
-      await pushOne('asset', saved);
+      await pushChange('asset', saved);
     };
   }
 }
@@ -881,14 +881,14 @@ function showExpenseModal(existing, opts = {}) {
     const saved = store.upsertExpense(item);
     closeModal();
     toast('저장했어요');
-    await pushOne('expense', saved);
+    await pushChange('expense', saved);
   };
   if (existing) {
     document.getElementById('mDel').onclick = async () => {
       const saved = store.upsertExpense({ ...e, deleted: true });
       closeModal();
       toast('삭제했어요');
-      await pushOne('expense', saved);
+      await pushChange('expense', saved);
     };
   }
 }
@@ -943,7 +943,8 @@ function showSettingsModal() {
     store.resetSeed();
     closeModal();
     toast('초기 데이터로 복원했어요');
-    await syncAll();
+    const r = await syncAll();
+    updateSyncBadge(r.ok);
   };
 
   ['pOld', 'pNew', 'pNew2'].forEach((id) => {
@@ -1223,7 +1224,7 @@ function showPaymentModal(type, item, opts = {}) {
             : `${fmtMD(payDate)} 부분 수금 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
         );
         closeModal();
-        await pushOne('collection', saved);
+        await pushChange('collection', saved);
       } else {
         const saved = store.upsertExpense(plan.update);
         toast(
@@ -1232,7 +1233,7 @@ function showPaymentModal(type, item, opts = {}) {
             : `${fmtMD(payDate)} 부분 납부 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
         );
         closeModal();
-        await pushOne('expense', saved);
+        await pushChange('expense', saved);
       }
     } finally {
       saving = false;
@@ -1392,7 +1393,7 @@ function bindViewEvents() {
         memo: nextPaid ? `${fmtMD(today)} 납부 완료` : item.memo,
       });
       toast(nextPaid ? `${fmtMD(today)} 납부 완료로 표시했어요` : '완료 표시를 취소했어요');
-      await pushOne('expense', saved);
+      await pushChange('expense', saved);
     });
   });
 
@@ -1404,9 +1405,28 @@ function bindViewEvents() {
   });
 }
 
+async function pushChange(kind, item) {
+  const ok = await pushOne(kind, item);
+  updateSyncBadge(ok);
+  return ok;
+}
+
 function updateSyncBadge(ok) {
-  $syncBadge.textContent = ok ? '동기화됨' : '오프라인';
-  $syncBadge.className = `sync-badge ${ok ? 'ok' : 'err'}`;
+  const pending = pendingCount();
+  const offline = !ok || navigator.onLine === false;
+  if (offline) {
+    $syncBadge.textContent = pending ? `오프라인 · 대기 ${pending}건` : '오프라인 · 기기 저장본';
+    $syncBadge.className = 'sync-badge err';
+    $syncBadge.title = '오프라인 · 기기에 저장한 내용을 표시 중입니다. 연결되면 자동으로 반영됩니다.';
+  } else if (pending) {
+    $syncBadge.textContent = `대기 ${pending}건`;
+    $syncBadge.className = 'sync-badge';
+    $syncBadge.title = `대기 ${pending}건 · 연결되면 자동 반영`;
+  } else {
+    $syncBadge.textContent = '동기화됨';
+    $syncBadge.className = 'sync-badge ok';
+    $syncBadge.title = 'DB와 맞춰진 상태';
+  }
 }
 
 function applyTab(tab) {
@@ -1457,6 +1477,28 @@ function startApp() {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
+  // 연결이 돌아오면 쌓아 둔 변경을 바로 반영하고, 화면으로 돌아오면 한 번 맞춘다.
+  window.addEventListener('online', () => {
+    updateSyncBadge(true);
+    syncAll().then((r) => {
+      updateSyncBadge(r.ok);
+      if (r.ok) toast('연결됨 · 쌓아 둔 변경을 반영했어요');
+    });
+  });
+  window.addEventListener('offline', () => updateSyncBadge(false));
+  window.addEventListener('am-sync-state', (ev) => {
+    const d = ev.detail || {};
+    updateSyncBadge(d.online !== false);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !appStarted) return;
+    const st = store.get();
+    const last = st.lastSyncAt ? Date.parse(st.lastSyncAt) : 0;
+    if (Date.now() - last < 20000) return;
+    syncAll().then((r) => updateSyncBadge(r.ok));
+  });
+
+  updateSyncBadge(navigator.onLine !== false);
   syncAll().then((r) => updateSyncBadge(r.ok));
 }
 
