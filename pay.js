@@ -17,13 +17,25 @@ export function md(iso) {
   return `${Number(parts[1])}/${Number(parts[2])}`;
 }
 
-/* ---------- 중복 수금 · 선이월 차단 ---------- */
+/* ---------- 중복 수금 · 선이월 차단 + 예정 전 미리 수금 ---------- */
 
-// 수금 항목이 '이미 이번 회차 완료'라서 수금 처리/일부 수금/다음 달 선이월을 막아야 하는지 판정.
+// 예정일까지 남은 일수 (자정 기준, toIso - fromIso)
+function daysUntil(fromIso, toIso) {
+  const [y1, m1, d1] = String(fromIso).split('-').map(Number);
+  const [y2, m2, d2] = String(toIso).split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+// 한 회차만 미리 받을 수 있는 최대 여유(일). 이보다 먼 다음 수취일은 이미 한 회차를
+// 미리 처리해 다음 회차로 넘어간 상태이므로 '두 달치 선이월'을 막는다.
+export const EARLY_WINDOW_DAYS = 31;
+
+// 수금 항목의 이번 회차 상태 판정.
 //  - collectedToday: 오늘 이미 완료함(paidAmount 0 + lastReceivedAt === 오늘).
 //    일부만 받은 상태(paidAmount > 0)는 오늘 나머지를 마저 받는 정상 흐름이므로 막지 않는다.
-//  - nextBeyondMonth: 다음 수취일이 이번 달보다 이후(다음 달 이상)라 이미 이번 회차가 끝난 상태.
-//    (이자를 두 달치 먼저 넘기는 선이월 금지)
+//  - nextTooFar: 다음 수취일이 오늘부터 EARLY_WINDOW_DAYS(31일)보다 멀다 → 이미 이번 회차를
+//    처리해 다음 회차로 넘어간 상태. (두 달치 선이월 금지)
+//  - early: 예정일이 아직 오지 않았지만(nextDate > today) 한 달 안쪽이라 '미리 수금' 가능.
 export function collectionLockInfo(item, todayIso) {
   const today = String(todayIso || '');
   const paid = colPaid(item);
@@ -31,11 +43,15 @@ export function collectionLockInfo(item, todayIso) {
   const nextDate = String((item && item.nextDate) || '');
   const todayValid = isIsoDate(today);
   const collectedToday = todayValid && paid === 0 && last === today;
-  const nextBeyondMonth = todayValid && isIsoDate(nextDate) && nextDate.slice(0, 7) > today.slice(0, 7);
+  const lead = todayValid && isIsoDate(nextDate) ? daysUntil(today, nextDate) : 0;
+  const nextTooFar = todayValid && isIsoDate(nextDate) && lead > EARLY_WINDOW_DAYS;
+  const early = todayValid && isIsoDate(nextDate) && lead > 0 && !nextTooFar;
   return {
-    locked: collectedToday || nextBeyondMonth,
+    locked: collectedToday || nextTooFar,
     collectedToday,
-    nextBeyondMonth,
+    nextTooFar,
+    early,
+    leadDays: lead,
     paid,
     lastReceivedAt: last,
     nextDate,
@@ -119,7 +135,11 @@ export function planCollectionPayment(item, dueInput, amountInput, payDate) {
   const payHistory = pushHistory(item, date, amount);
 
   if (full) {
-    const next = addOneMonth(item.nextDate);
+    // 다음 수취일은 언제 받았든 '예정일(nextDate)' 기준으로 한 달 뒤로 넘긴다.
+    // (오늘 날짜 기준으로 넘기면 예정 전에 미리 받았을 때 그 달을 건너뛰게 된다)
+    const cycleDue = String(item.nextDate || '');
+    const next = addOneMonth(cycleDue);
+    const earlyPaid = isIsoDate(cycleDue) && date < cycleDue;
     return {
       ok: true,
       full: true,
@@ -128,6 +148,8 @@ export function planCollectionPayment(item, dueInput, amountInput, payDate) {
       date,
       newPaid: due,
       remaining: 0,
+      cycleDueDate: cycleDue,
+      early: earlyPaid,
       nextDate: next,
       update: {
         ...item,
@@ -137,7 +159,7 @@ export function planCollectionPayment(item, dueInput, amountInput, payDate) {
         payHistory,
         lastReceivedAt: date,
         nextDate: next,
-        memo: `${md(date)} 입금(${md(item.nextDate)}분) → 다음 ${md(next)}`,
+        memo: `${md(date)} ${earlyPaid ? '미리 ' : ''}입금(${md(cycleDue)}분) → 다음 ${md(next)}`,
       },
     };
   }

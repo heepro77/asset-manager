@@ -332,6 +332,7 @@ function renderHome(st) {
           paid > 0 ? partialText('수금', paid, due, c.partialLog) : '',
         lastReceivedAt: c.lastReceivedAt || '',
         locked: lockInfo.locked,
+        early: lockInfo.early,
         badgeClass: paid > 0 ? 'badge-blue' : 'badge-green',
       });
     }
@@ -392,6 +393,7 @@ function renderHome(st) {
 
     <div class="section-head">
       <div class="section-title">다가오는 일정</div>
+      <span class="section-hint">카드 탭 → 수정</span>
     </div>
     <div class="list">
       ${
@@ -407,12 +409,12 @@ function renderHome(st) {
                 </div>
                 <div class="item-amount gold">${esc(ddayLabel(u.date))}</div>
               </div>
-              <div class="item-meta">${esc(fmtMD(u.date))} (${esc(u.date)}) · ${esc(u.sub)}${u.lastReceivedAt ? ` · 최근 입금 ${esc(fmtMD(u.lastReceivedAt))}` : ''}</div>
+              <div class="item-meta">${esc(fmtMD(u.date))}${u.early ? ' 예정' : ''} · ${esc(u.sub)}${u.lastReceivedAt ? ` · 최근 입금 ${esc(fmtMD(u.lastReceivedAt))}` : ''}</div>
               ${u.partial ? `<div class="item-meta partial-line">${esc(u.partial)}</div>` : ''}
               <div class="item-actions">
                 ${
                   u.type === 'col'
-                    ? `<button class="btn btn-green btn-sm" data-col-pay="${esc(u.id)}" type="button">수금 처리</button>
+                    ? `<button class="btn btn-green btn-sm" data-col-pay="${esc(u.id)}" type="button">${u.early ? '미리 수금' : '수금 처리'}</button>
                        <button class="btn btn-sm" data-col-partial="${esc(u.id)}" type="button">일부 수금</button>`
                     : u.noAmount
                     ? `<button class="btn btn-green btn-sm" data-exp-toggle="${esc(u.id)}" type="button">납부 완료</button>`
@@ -420,7 +422,6 @@ function renderHome(st) {
                        <button class="btn btn-sm" data-exp-partial="${esc(u.id)}" type="button">일부 납부</button>`
                 }
               </div>
-              <div class="tap-hint">탭해서 수정</div>
             </div>
           `
               )
@@ -473,11 +474,10 @@ function renderCollections(st) {
               ${paid > 0 ? `<div class="item-meta partial-line">${esc(partialText('수금', paid, due, c.partialLog))}</div>` : ''}
               ${lockInfo.locked ? `<div class="item-meta lock-line">이번 회차 수금 완료 · 다음 수취일 ${esc(fmtMD(c.nextDate))} (${esc(monthLabel(c.nextDate))}) 예정</div>` : ''}
               <div class="item-actions">
-                <button class="btn btn-green btn-sm" data-col-pay="${esc(c.id)}" type="button">수금 처리</button>
+                <button class="btn btn-green btn-sm" data-col-pay="${esc(c.id)}" type="button">${lockInfo.early ? '미리 수금' : '수금 처리'}</button>
                 <button class="btn btn-sm" data-col-partial="${esc(c.id)}" type="button">일부 수금</button>
                 <button class="btn btn-sm" data-col-edit="${esc(c.id)}" type="button">수정</button>
               </div>
-              <div class="tap-hint">탭해서 수정</div>
             </div>
           `;
         })
@@ -552,7 +552,6 @@ function renderAssets(st) {
               <div class="item-actions">
                 <button class="btn btn-sm" data-asset-edit="${esc(a.id)}" type="button">수정</button>
               </div>
-              <div class="tap-hint">탭해서 수정</div>
             </div>
           `
               )
@@ -640,7 +639,6 @@ function renderExpenses(st) {
                         : `<button class="btn btn-green btn-sm" data-exp-toggle="${esc(e.id)}" type="button">이번 달 완료</button>`}
                       <button class="btn btn-sm" data-exp-edit="${esc(e.id)}" type="button">수정</button>
                     </div>
-                    <div class="tap-hint">탭해서 수정</div>
                   </div>
                 `;
               })
@@ -995,9 +993,9 @@ function showPaymentBlockedNotice(type, item, opts = {}) {
   let detail = '';
   if (isCol) {
     const parts = [];
-    if (colInfo.collectedToday) parts.push(`오늘(${fmtMD(today)}) 이미 수금 완료한 항목입니다.`);
-    if (colInfo.nextBeyondMonth) {
-      parts.push(`이미 이번 회차 수금이 완료되어 다음 달(${monthLabel(colInfo.nextDate)}) 예정입니다.`);
+    if (colInfo.collectedToday) parts.push(`오늘(${fmtMD(today)}) 수금 완료한 항목입니다.`);
+    if (colInfo.nextTooFar) {
+      parts.push(`다음 수취일은 ${fmtMD(colInfo.nextDate)} (${ddayLabel(colInfo.nextDate)}) 예정입니다.`);
     }
     main = parts.join(' ');
     detail = `다음 수취일 ${fmtMD(colInfo.nextDate)} (${colInfo.nextDate || '-'})${item.lastReceivedAt ? ` · 최근 입금 ${fmtMD(item.lastReceivedAt)}` : ''}`;
@@ -1017,6 +1015,7 @@ function showPaymentBlockedNotice(type, item, opts = {}) {
       <div><span class="badge badge-green">${esc(badge)}</span><strong>${esc(name)}</strong></div>
       <div class="lock-msg-main">${esc(main)}</div>
       <div class="item-meta">${esc(detail)}</div>
+      ${isCol ? `<div class="item-meta">다음 수취일이 한 달 안으로 들어오면 예정 전에도 미리 수금할 수 있어요.</div>` : ''}
       ${isCol ? '<div class="item-meta">날짜 변경이 필요하면 카드를 탭해 직접 수정해 주세요.</div>' : ''}
     </div>
     <div class="modal-actions">
@@ -1052,10 +1051,11 @@ function showPaymentModal(type, item, opts = {}) {
     return;
   }
   const paid = isCol ? colPaid(item) : expPaidAt(item, ym);
+  const early = isCol ? Boolean(collectionLockInfo(item, today).early) : false;
   const initDue = isCol ? suggestedColDue(item) : suggestedExpDue(item);
   const initRemain = Math.max(0, initDue - paid);
   const label = isCol ? '수금' : '납부';
-  const titleTxt = partialMode ? `일부 ${label}` : `${label} 처리`;
+  const titleTxt = partialMode ? `일부 ${label}` : early ? `미리 ${label}` : `${label} 처리`;
   const name = isCol ? `${item.code ? `${item.code}. ` : ''}${item.title}` : item.title;
   const logs = Array.isArray(item.partialLog)
     ? item.partialLog.filter((x) => x && Number(x.amount) > 0)
@@ -1085,6 +1085,7 @@ function showPaymentModal(type, item, opts = {}) {
       <button class="btn btn-sm" id="pClose" type="button">닫기</button>
     </div>
     <div class="item-meta"><strong>${esc(name)}</strong>${hint ? ` · ${esc(hint)}` : ''}</div>
+    ${isCol && item.nextDate ? `<div class="item-meta">이번 회차 예정일 <strong>${esc(fmtMD(item.nextDate))}</strong> (${esc(ddayLabel(item.nextDate))})${early ? ' · 예정 전 미리 수금' : ''}</div>` : ''}
     <div class="pay-box">
       <div class="field">
         <label>이번 회차 ${label}액 (원)</label>
@@ -1158,7 +1159,7 @@ function showPaymentModal(type, item, opts = {}) {
     $preview.classList.add('ok');
     if (amt === remain) {
       $preview.textContent = isCol
-        ? `${fmtMD(date)} ${fmtWon(amt)} 전액 완료 · 다음 수취일 ${fmtMD(nextDate)}로 넘어갑니다.`
+        ? `${fmtMD(date)} ${date < item.nextDate ? '미리 ' : ''}수금 ${fmtWon(amt)} 완료 · ${monthLabel(item.nextDate)}분(${fmtMD(item.nextDate)}) → 다음 수취일 ${fmtMD(nextDate)}`
         : `${fmtMD(date)} ${fmtWon(amt)} 전액 완료 · 이번 달(${ym}) 납부 완료로 표시합니다.`;
     } else {
       $preview.textContent = `${fmtMD(date)} 일부 ${label} · 누적 ${fmtWon(paid + amt)} / ${fmtWon(due)} · 남은 ${fmtWon(due - paid - amt)}`;
@@ -1220,7 +1221,7 @@ function showPaymentModal(type, item, opts = {}) {
         const saved = store.upsertCollection(plan.update);
         toast(
           plan.full
-            ? `${fmtMD(payDate)} 수금 완료 · 다음 ${fmtMD(plan.nextDate)}`
+            ? `${fmtMD(payDate)} ${fmtMD(plan.cycleDueDate)}분${plan.early ? ' 미리' : ''} 수금 완료 · 다음 ${fmtMD(plan.nextDate)}`
             : `${fmtMD(payDate)} 부분 수금 ${fmtWon(plan.amount)} · 남은 ${fmtWon(plan.remaining)}`
         );
         closeModal();
