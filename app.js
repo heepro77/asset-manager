@@ -262,7 +262,8 @@ function buildAbcdText(collections) {
       const mat = c.maturityDate ? fmtMD(c.maturityDate) : '-';
       const tag = c.interestOnly ? '만기(이자만)' : '만기';
       const next = c.nextDate ? fmtMD(c.nextDate) : '-';
-      return `${c.code}. ${c.title} ${tag} ${mat}\n${next}`;
+      const paidLine = c.lastReceivedAt ? `입금(${fmtMD(c.lastReceivedAt)})\n` : '';
+      return `${c.code}. ${c.title} ${tag} ${mat}\n${paidLine}${next}`;
     })
     .join('\n');
 }
