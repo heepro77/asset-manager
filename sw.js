@@ -1,7 +1,7 @@
 // sw.js — 오프라인 지원 서비스 워커 (네트워크 우선)
 // ?v=N 이 붙은 주소로 요청해도 저장해 둔 화면 파일을 찾을 수 있게 ignoreSearch 로 맞춘다.
 // Supabase(다른 출처) 요청은 캐시하지 않고 그대로 보낸다.
-const CACHE = 'am-v14';
+const CACHE = 'am-v15';
 const ASSETS = [
   './',
   './index.html',
