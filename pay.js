@@ -184,6 +184,60 @@ export function planCollectionPayment(item, dueInput, amountInput, payDate) {
   };
 }
 
+/* ---------- 대여 수금 양식 (A~D) ---------- */
+
+// 대여 수금 양식(A~D)에는 기호가 A·B·C·D인 대여 항목만 넣는다. 월세·직접 추가한 다른 수금은 제외.
+const ABCD_CODES = ['A', 'B', 'C', 'D'];
+
+function isAbcdLoan(c) {
+  if (!c || c.active === false) return false;
+  return ABCD_CODES.includes(String(c.code || '').trim().toUpperCase());
+}
+
+// 원 → 만원 표기. 정수면 소수점 없이(1050), 아니면 소수 첫째 자리까지(123.5). 천 단위 쉼표 없음.
+function manwon(wonAmount) {
+  const num = Number(wonAmount || 0);
+  if (!(num > 0)) return '';
+  const man = Math.round(num / 1000) / 10;
+  return Number.isInteger(man) ? String(man) : man.toFixed(1);
+}
+
+// 괄호 안에 들어갈 월 이자(만원) 숫자 문자열. 월 수금액 → 이율("3.5부") × 원금 → 이번 회차 금액 순.
+//   예: 3억 3.5부(1050), 2억 4부(800). 금액이 없으면 ''.
+export function loanAmtLabel(c) {
+  if (!c) return '';
+  const monthly = Math.round(Number(c.monthlyAmount || 0));
+  if (monthly > 0) return manwon(monthly);
+  const m = String(c.rateLabel || '').match(/(\d+(?:\.\d+)?)\s*부/);
+  const principal = Number(c.principal || 0);
+  if (m && principal > 0) return manwon(Math.round((principal * Number(m[1])) / 100));
+  return manwon(Math.round(Number(c.cycleDue || 0)));
+}
+
+// A~D 대여 수금 양식 문자열.
+//   A. 3억 3.5부(1050) 만기 7/7
+//   입금(12/30)
+//   2/7
+// title에 이미 같은 금액 괄호가 붙어 있으면 두 번 붙이지 않는다.
+export function formatAbcdText(collections) {
+  const loans = (Array.isArray(collections) ? collections : [])
+    .filter(isAbcdLoan)
+    .sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')));
+  return loans
+    .map((c) => {
+      const man = loanAmtLabel(c);
+      const title = String(c.title ?? '').trimEnd();
+      const already = man && new RegExp(`\\(\\s*${man.replace('.', '\\.')}\\s*\\)\\s*$`).test(title);
+      const amtPart = man && !already ? `(${man})` : '';
+      const mat = md(c.maturityDate);
+      const tag = c.interestOnly ? '만기(이자만)' : '만기';
+      const next = md(c.nextDate);
+      const lastPaid = md(c.lastReceivedAt);
+      return `${c.code}. ${title}${amtPart} ${tag} ${mat}\n입금(${lastPaid})\n${next}`;
+    })
+    .join('\n');
+}
+
 /* ---------- 지출 ---------- */
 
 // 이번 달(ym)에 이미 낸 누적 금액. 완료된 달이거나 다른 달 기록이면 0.

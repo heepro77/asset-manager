@@ -9,6 +9,8 @@ import {
   addOneMonth,
   suggestedColDue,
   EARLY_WINDOW_DAYS,
+  loanAmtLabel,
+  formatAbcdText,
 } from '../pay.js';
 
 let passed = 0;
@@ -145,6 +147,71 @@ test('지출 납부 로직은 그대로 동작', () => {
   assert.equal(plan.full, true);
   assert.equal(plan.update.paidMonth, '2026-12');
   assert.equal(expenseLockInfo(plan.update, '2026-12').locked, true);
+});
+
+/* ---------- A~D 대여 수금 양식: 제목 뒤 월 이자(만원) 괄호 ---------- */
+
+// 2027-01-01 시점 am_collections의 A~D 실제 값(읽기 전용 조회본)
+const liveRows = [
+  { id: 'col_D', code: 'D', title: '1억 4.5부', active: true, principal: 100000000, rateLabel: '4.5부', monthlyAmount: 4500000, cycleDue: 0, nextDate: '2027-01-29', maturityDate: '2027-03-29', interestOnly: false, lastReceivedAt: '2026-12-01' },
+  { id: 'col_B', code: 'B', title: '2억 3.5부', active: true, principal: 200000000, rateLabel: '3.5부', monthlyAmount: 7000000, cycleDue: 7000000, nextDate: '2027-02-01', maturityDate: '2027-07-01', interestOnly: false, lastReceivedAt: '2026-12-30' },
+  { id: 'col_RENT_KT', code: '월세3', title: '킨텍스 월세', active: true, principal: 0, rateLabel: '매월 19일', monthlyAmount: 2650000, cycleDue: 0, nextDate: '2027-01-19', maturityDate: '', interestOnly: false, lastReceivedAt: '2026-12-21' },
+  { id: 'col_A', code: 'A', title: '3억 3.5부', active: true, principal: 300000000, rateLabel: '3.5부', monthlyAmount: 10500000, cycleDue: 10500000, nextDate: '2027-02-07', maturityDate: '2027-07-07', interestOnly: false, lastReceivedAt: '2026-12-30' },
+  { id: 'col_C', code: 'C', title: '2억 4부', active: true, principal: 200000000, rateLabel: '4부', monthlyAmount: 8000000, cycleDue: 8000000, nextDate: '2027-01-30', maturityDate: '2027-03-30', interestOnly: true, lastReceivedAt: '2026-12-29' },
+  { id: 'col_old', code: 'Z', title: '중지한 대여', active: false, principal: 50000000, rateLabel: '3부', monthlyAmount: 1500000, nextDate: '2027-01-05', maturityDate: '2027-06-05', interestOnly: false, lastReceivedAt: '2026-12-05' },
+];
+
+test('A~D 양식: 사용자가 요청한 형식 그대로 (제목 뒤 괄호 만원·입금 줄·다음 날짜)', () => {
+  assert.equal(
+    formatAbcdText(liveRows),
+    [
+      'A. 3억 3.5부(1050) 만기 7/7',
+      '입금(12/30)',
+      '2/7',
+      'B. 2억 3.5부(700) 만기 7/1',
+      '입금(12/30)',
+      '2/1',
+      'C. 2억 4부(800) 만기(이자만) 3/30',
+      '입금(12/29)',
+      '1/30',
+      'D. 1억 4.5부(450) 만기 3/29',
+      '입금(12/1)',
+      '1/29',
+    ].join('\n')
+  );
+});
+
+test('loanAmtLabel: 월 수금액(만원) 우선, 없으면 이율×원금, 그다음 이번 회차 금액', () => {
+  assert.equal(loanAmtLabel(colA), '1050'); // 10,500,000원 → 1050 (쉼표 없음)
+  assert.equal(loanAmtLabel({ ...colA, monthlyAmount: 0 }), '1050'); // 3.5부 × 3억
+  assert.equal(loanAmtLabel({ ...colA, monthlyAmount: 0, rateLabel: '' }), '');
+  assert.equal(loanAmtLabel({ ...colA, monthlyAmount: 0, rateLabel: '', cycleDue: 5000000 }), '500');
+  assert.equal(loanAmtLabel({ ...colA, monthlyAmount: 0, principal: 0, rateLabel: '' }), '');
+  assert.equal(loanAmtLabel({ ...colA, monthlyAmount: 1234500 }), '123.5'); // 만원 미만은 소수 첫째 자리
+  assert.equal(loanAmtLabel({ ...colA, monthlyAmount: 0, rateLabel: '4부', principal: 200000000 }), '800');
+});
+
+test('A~D 양식: 입금 이력 없으면 입금(-), 만기·다음 날짜 없으면 -', () => {
+  const txt = formatAbcdText([{ code: 'A', title: '3억 3.5부', monthlyAmount: 10500000, nextDate: '', maturityDate: '', lastReceivedAt: '' }]);
+  assert.equal(txt, 'A. 3억 3.5부(1050) 만기 -\n입금(-)\n-');
+  assert.equal(formatAbcdText([{ code: 'B', title: 'x', monthlyAmount: 0, lastReceivedAt: null, nextDate: '2027-01-01', maturityDate: '2027-01-01' }]), 'B. x 만기 1/1\n입금(-)\n1/1');
+});
+
+test('A~D 양식: title에 같은 금액 괄호가 이미 있으면 두 번 붙이지 않는다', () => {
+  const txt = formatAbcdText([{ code: 'A', title: '3억 3.5부(1050)', monthlyAmount: 10500000, nextDate: '2027-02-07', maturityDate: '2027-07-07', lastReceivedAt: '2026-12-30' }]);
+  assert.equal(txt, 'A. 3억 3.5부(1050) 만기 7/7\n입금(12/30)\n2/7');
+  // 다른 금액 괄호는 새 금액을 붙인다
+  const other = formatAbcdText([{ code: 'A', title: '3억 3.5부(999)', monthlyAmount: 10500000, nextDate: '2027-02-07', maturityDate: '2027-07-07', lastReceivedAt: '2026-12-30' }]);
+  assert.match(other, /^A\. 3억 3\.5부\(999\)\(1050\) 만기 7\/7/);
+});
+
+test('A~D 양식: A·B·C·D만, 비활성 제외, 코드 순 정렬, 빈 목록은 빈 문자열', () => {
+  const txt = formatAbcdText(liveRows);
+  assert.equal(txt.includes('월세3'), false);
+  assert.equal(txt.includes('중지한 대여'), false);
+  assert.deepEqual(txt.split('\n').filter((l) => /^[A-D]\. /.test(l)).map((l) => l[0]), ['A', 'B', 'C', 'D']);
+  assert.equal(formatAbcdText([]), '');
+  assert.equal(formatAbcdText(null), '');
 });
 
 console.log(`\n${passed} tests passed`);

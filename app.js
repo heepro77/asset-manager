@@ -12,6 +12,7 @@ import {
   addOneMonth,
   collectionLockInfo,
   expenseLockInfo,
+  formatAbcdText,
 } from './pay.js';
 
 let currentTab = 'home';
@@ -245,27 +246,10 @@ function bindCustomSelect(id) {
   };
 }
 
-// 대여 수금 양식(A~D)에는 기호가 A·B·C·D인 대여 항목만 넣는다. 월세·직접 추가한 다른 수금은 제외.
-const ABCD_CODES = ['A', 'B', 'C', 'D'];
-
-function isAbcdLoan(c) {
-  if (!c || c.active === false) return false;
-  return ABCD_CODES.includes(String(c.code || '').trim().toUpperCase());
-}
-
+// 대여 수금 양식(A~D) 문자열 — 형식은 pay.js의 순수 함수(formatAbcdText)에 둔다.
+// 화면 표시(format-box)과 '양식 복사' 버튼이 모두 이 함수를 거친다.
 function buildAbcdText(collections) {
-  const loans = collections
-    .filter(isAbcdLoan)
-    .sort((a, b) => (a.code || '').localeCompare(b.code || ''));
-  return loans
-    .map((c) => {
-      const mat = c.maturityDate ? fmtMD(c.maturityDate) : '-';
-      const tag = c.interestOnly ? '만기(이자만)' : '만기';
-      const next = c.nextDate ? fmtMD(c.nextDate) : '-';
-      const lastPaid = c.lastReceivedAt ? fmtMD(c.lastReceivedAt) : '-';
-      return `${c.code}. ${c.title} ${tag} ${mat}\n입금(${lastPaid})\n${next}`;
-    })
-    .join('\n');
+  return formatAbcdText(collections);
 }
 
 /* ---------- 렌더링 ---------- */
